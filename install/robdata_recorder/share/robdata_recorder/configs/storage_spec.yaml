@@ -1,0 +1,41 @@
+version: 0.3.0
+
+raw_storage:
+  root_dir: data_raw
+  episode_layout: folder_per_episode
+  # video:
+  #   format: mp4
+  #   codec: h264
+  #   fps: 30
+  #   bitrate: 
+  image:
+    format: frames
+    ext: jpg
+  signals:
+    format: jsonl
+    compress: false
+
+canonical_storage:
+  root_dir: data_canonical
+  episode_layout: folder_per_episode
+  # video:
+  #   format: mp4
+  #   codec: h264
+  #   fps: 30
+  image:
+    format: frames
+    ext: jpg
+  arrays:
+    format: npy
+  
+  anchor_camera: top
+
+integrity:
+  manifest:
+    enabled: true
+    filename: manifest.json
+  checksums:
+    enabled: true
+    algorithm: sha256 
+
+

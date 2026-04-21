@@ -1,0 +1,204 @@
+本版本用于完成机器人多模态原始数据的采集、canonical 数据构建，以及 LeRobot v3 风格数据集导出。
+该版本分3个阶段：
+1. 原始数据采集 (recorder_node.py, episode_marker.py)
+2. 原始数据导出为 canonical 格式 (export_raw_to_canonical.py)
+3. canonical 数据导出为 LeRobot 格式 (export_canonical_to_lerobot.py)
+
+
+1. 配置文件说明
+配置文件位于 configs/ 目录，由 recorder_node.py 启动时统一加载
+1.1 camera_spec.yaml, 用于配置相机输入
+内容包括：
+- 相机名称
+- topic
+- 消息类型
+- 分辨率
+- 编码格式
+- 图像保存格式
+当前只配置top和waist相机，如果需要新增相机，需先通过ros2 topic确定新增相机topic，然后在这个配置文件里添加新增相机信息
+
+1.2 state_spec.yaml 用于配置状态流
+内容包括：
+- joint_states
+- gripper_state
+- ee_pose
+
+1.3 action_spec.yaml 用于配置动作流
+内容包括：
+- joint_states
+- gripper_cmd_abs
+该版本使用下一时刻的状态作为当前时刻的控制命令
+
+1.4 timebase_spec.yaml 用于描述时间基准和对齐策略
+
+1.5 storage_spec.yaml 用于配置存储路径
+
+1.6 episode_spec.yaml 用于配置 episode 控制和任务控制
+通过该配置文件控制原始数据采集过程，在该文件修改task适配对应采集的数据
+
+2. 原始数据采集
+
+2.1 recorder_node.py 功能
+- 加载配置
+- 订阅 /episode_event
+- 订阅 /task_event
+- 订阅相机、状态、动作话题
+- 缓存 episode 数据
+- 保存 raw episode 到磁盘
+
+2.2 episode_marker.py 功能
+- 交互式控制节点，用来发布/task_event和/episode_event
+
+2.3 使用方法
+在工控机上：
+----------------------------
+# 连接摄像头
+cd ob..
+./start.sh
+
+# 开一个终端
+cd ~/xiaomi-robotics-0/robdata_recorder_ws
+source /opt/ros/$ROS_DISTRO/setup.bash
+export RECORDER_CFG_DIR=""
+colcon build
+source install/setup.bash
+ros2 run robdata_recorder recorder_node
+
+# 开另外一个终端
+source /opt/ros/$ROS_DISTRO/setup.bash
+source install/setup.bash
+ros2 run robdata_recorder episode_marker
+根据该终端窗口提示输入命令，控制recorder_node.py采集数据
+-----------------------------------------
+
+2.4 原始数据目录结构
+每个 raw episode 格式如下：
+data_raw/
+└── ep_000001/
+    ├── meta.json
+    ├── images/
+    │   ├── top/
+    │   │   ├── 000000.jpg
+    │   │   ├── 000001.jpg
+    │   │   └── ...
+    │   └── waist/
+    │       ├── 000000.jpg
+    │       ├── 000001.jpg
+    │       └── ...
+    └── streams/
+        ├── joint_states.jsonl
+        ├── tcp_pose.jsonl
+        ├── gripper_state.jsonl
+        ├── action_cmd.jsonl
+        ├── gripper_cmd.jsonl
+        ├── top_images_index.jsonl
+        └── waist_images_index.jsonl
+
+
+3. 原始数据导出为 canonical
+
+3.1 功能
+将 data_raw/ep_xxxxxx 导出为统一对齐的 canonical episode
+- 自动发现多相机
+- 选择 anchor camera，作为对齐轴
+- 按 anchor 时间轴对齐所有模态
+
+3.2 使用方法
+-------------------
+cd ./src
+
+# episode全都放在一个根目录下
+python -m robdata_recorder.nodes.export_raw_to_canonical
+
+# episode放在对应任务文件夹下面, 递归扫描
+python -m robdata_recorder.nodes.export_raw_to_canonical --recursive
+
+# 只导出某个子目录里的episode
+python -m robdata_recorder.nodes.export_raw_to_canonical --episode data_raw/ep_000001
+-------------------------------------------
+
+3.3 canonical 数据目录结构
+每个 canonical episode 格式为：
+data_canonical/
+└── episodes/
+    └── ep_000001/
+        ├── timestamps.npy
+        ├── state.npy
+        ├── action_abs.npy
+        ├── action_delta.npy
+        ├── meta.json
+        ├── alignment_stats.json
+        ├── instruction.txt
+        ├── top_images_index.json
+        ├── waist_images_index.json
+        └── obs/
+            ├── top/
+            │   ├── 000000.jpg
+            │   ├── 000001.jpg
+            │   └── ...
+            └── waist/
+                ├── 000000.jpg
+                ├── 000001.jpg
+                └── ...
+
+4. canonical 导出为 LeRobot
+
+4.1 功能
+把多个 canonical episode 转换为 LeRobot v3 风格数据集
+- 自动任务映射
+- 多相机视频构建
+- parquet 聚合
+
+4.2 使用方法
+---------------------
+python -m robdata_recorder.nodes.export_canonical_to_lerobot \
+  --canonical_root /home/luzz/xiaomi-robotics-0/robdata_recorder_ws_3.0/src/data_canonical \
+  --out_root /home/luzz/xiaomi-robotics-0/robdata_recorder_ws_3.0/src/data_lerobot \
+  --recursive \
+  --fps 30 \
+  --episodes_per_chunk 5 \
+  --episodes_per_file 1
+----------------------
+
+4.3 lerobot v3 数据目录结构
+data_lerobot/
+├── data/
+│   └── chunk-000/
+│       ├── file-000.parquet
+│       ├── file-001.parquet
+│       └── ...
+├── videos/
+│   ├── top/
+│   │   └── chunk-000/
+│   │       ├── file-000.mp4
+│   │       ├── file-001.mp4
+│   │       └── ...
+│   ├── waist/
+│   │   └── chunk-000/
+│   │       ├── file-000.mp4
+│   │       └── ...
+└── meta/
+    ├── tasks.jsonl
+    ├── episodes.jsonl
+    ├── stats.json
+    └── info.json
+
+5. 整体使用流程
+Step 1. 启动 recorder
+启动 recorder_node.py，让其开始订阅所有 topic
+
+Step 2. 启动 marker
+运行 episode_marker.py
+
+Step 3. 采集 raw 数据
+通过 marker 控制：
+设置任务
+开始 episode
+停止并标记成功/失败
+
+Step 4. 导出 canonical
+运行 export_raw_to_canonical.py
+
+Step 5. 导出 LeRobot
+运行 export_canonical_to_lerobot.py
+

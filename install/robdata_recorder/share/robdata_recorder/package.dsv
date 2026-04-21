@@ -1,0 +1,6 @@
+source;share/robdata_recorder/hook/pythonpath.ps1
+source;share/robdata_recorder/hook/pythonpath.dsv
+source;share/robdata_recorder/hook/pythonpath.sh
+source;share/robdata_recorder/hook/ament_prefix_path.ps1
+source;share/robdata_recorder/hook/ament_prefix_path.dsv
+source;share/robdata_recorder/hook/ament_prefix_path.sh

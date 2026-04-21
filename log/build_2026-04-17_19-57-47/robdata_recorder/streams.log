@@ -1,0 +1,91 @@
+[0.430s] Invoking command in '/home/f/data_collection/robdata_recorder_3.0/robdata_recorder': PYTHONPATH=/home/f/data_collection/robdata_recorder_3.0/build/robdata_recorder/prefix_override:/usr/lib/python3/dist-packages/colcon_core/task/python/colcon_distutils_commands:/home/f/data_collection/robdata_recorder_3.0/install/robdata_recorder/lib/python3.10/site-packages:${PYTHONPATH} /usr/bin/python3 -W ignore:setup.py install is deprecated -W ignore:easy_install command is deprecated setup.py egg_info --egg-base ../build/robdata_recorder build --build-base /home/f/data_collection/robdata_recorder_3.0/build/robdata_recorder/build install --record /home/f/data_collection/robdata_recorder_3.0/build/robdata_recorder/install.log --single-version-externally-managed install_data
+[0.533s] /home/f/.local/lib/python3.10/site-packages/setuptools/_distutils/dist.py:276: UserWarning: 'licence' distribution option is deprecated; use 'license'
+[0.533s]   warnings.warn(msg)
+[0.582s] running egg_info
+[0.590s] creating ../build/robdata_recorder/robdata_recorder.egg-info
+[0.590s] writing ../build/robdata_recorder/robdata_recorder.egg-info/PKG-INFO
+[0.591s] writing dependency_links to ../build/robdata_recorder/robdata_recorder.egg-info/dependency_links.txt
+[0.591s] writing entry points to ../build/robdata_recorder/robdata_recorder.egg-info/entry_points.txt
+[0.591s] writing requirements to ../build/robdata_recorder/robdata_recorder.egg-info/requires.txt
+[0.591s] writing top-level names to ../build/robdata_recorder/robdata_recorder.egg-info/top_level.txt
+[0.591s] writing manifest file '../build/robdata_recorder/robdata_recorder.egg-info/SOURCES.txt'
+[0.607s] reading manifest file '../build/robdata_recorder/robdata_recorder.egg-info/SOURCES.txt'
+[0.608s] writing manifest file '../build/robdata_recorder/robdata_recorder.egg-info/SOURCES.txt'
+[0.608s] running build
+[0.608s] running build_py
+[0.609s] creating /home/f/data_collection/robdata_recorder_3.0/build/robdata_recorder/build/lib/nodes
+[0.609s] copying nodes/export_canonical_to_lerobot.py -> /home/f/data_collection/robdata_recorder_3.0/build/robdata_recorder/build/lib/nodes
+[0.609s] copying nodes/trajectory_arbiter.py -> /home/f/data_collection/robdata_recorder_3.0/build/robdata_recorder/build/lib/nodes
+[0.609s] copying nodes/qc_report.py -> /home/f/data_collection/robdata_recorder_3.0/build/robdata_recorder/build/lib/nodes
+[0.609s] copying nodes/replay_left_delta_from_parquet.py -> /home/f/data_collection/robdata_recorder_3.0/build/robdata_recorder/build/lib/nodes
+[0.609s] copying nodes/recorder_node.py -> /home/f/data_collection/robdata_recorder_3.0/build/robdata_recorder/build/lib/nodes
+[0.609s] copying nodes/__init__.py -> /home/f/data_collection/robdata_recorder_3.0/build/robdata_recorder/build/lib/nodes
+[0.609s] copying nodes/episode_marker.py -> /home/f/data_collection/robdata_recorder_3.0/build/robdata_recorder/build/lib/nodes
+[0.610s] copying nodes/export_raw_to_canonical.py -> /home/f/data_collection/robdata_recorder_3.0/build/robdata_recorder/build/lib/nodes
+[0.610s] creating /home/f/data_collection/robdata_recorder_3.0/build/robdata_recorder/build/lib/robdata_recorder
+[0.610s] copying robdata_recorder/__init__.py -> /home/f/data_collection/robdata_recorder_3.0/build/robdata_recorder/build/lib/robdata_recorder
+[0.610s] creating /home/f/data_collection/robdata_recorder_3.0/build/robdata_recorder/build/lib/robdata_recorder/utils
+[0.610s] copying robdata_recorder/utils/io.py -> /home/f/data_collection/robdata_recorder_3.0/build/robdata_recorder/build/lib/robdata_recorder/utils
+[0.610s] copying robdata_recorder/utils/pose_math.py -> /home/f/data_collection/robdata_recorder_3.0/build/robdata_recorder/build/lib/robdata_recorder/utils
+[0.610s] copying robdata_recorder/utils/time_align.py -> /home/f/data_collection/robdata_recorder_3.0/build/robdata_recorder/build/lib/robdata_recorder/utils
+[0.610s] copying robdata_recorder/utils/config.py -> /home/f/data_collection/robdata_recorder_3.0/build/robdata_recorder/build/lib/robdata_recorder/utils
+[0.610s] copying robdata_recorder/utils/__init__.py -> /home/f/data_collection/robdata_recorder_3.0/build/robdata_recorder/build/lib/robdata_recorder/utils
+[0.610s] copying robdata_recorder/utils/check_npy.py -> /home/f/data_collection/robdata_recorder_3.0/build/robdata_recorder/build/lib/robdata_recorder/utils
+[0.611s] running install
+[0.614s] running install_lib
+[0.624s] creating /home/f/data_collection/robdata_recorder_3.0/install/robdata_recorder/lib/python3.10/site-packages/nodes
+[0.624s] copying /home/f/data_collection/robdata_recorder_3.0/build/robdata_recorder/build/lib/nodes/export_canonical_to_lerobot.py -> /home/f/data_collection/robdata_recorder_3.0/install/robdata_recorder/lib/python3.10/site-packages/nodes
+[0.624s] copying /home/f/data_collection/robdata_recorder_3.0/build/robdata_recorder/build/lib/nodes/trajectory_arbiter.py -> /home/f/data_collection/robdata_recorder_3.0/install/robdata_recorder/lib/python3.10/site-packages/nodes
+[0.624s] copying /home/f/data_collection/robdata_recorder_3.0/build/robdata_recorder/build/lib/nodes/qc_report.py -> /home/f/data_collection/robdata_recorder_3.0/install/robdata_recorder/lib/python3.10/site-packages/nodes
+[0.624s] copying /home/f/data_collection/robdata_recorder_3.0/build/robdata_recorder/build/lib/nodes/replay_left_delta_from_parquet.py -> /home/f/data_collection/robdata_recorder_3.0/install/robdata_recorder/lib/python3.10/site-packages/nodes
+[0.624s] copying /home/f/data_collection/robdata_recorder_3.0/build/robdata_recorder/build/lib/nodes/recorder_node.py -> /home/f/data_collection/robdata_recorder_3.0/install/robdata_recorder/lib/python3.10/site-packages/nodes
+[0.624s] copying /home/f/data_collection/robdata_recorder_3.0/build/robdata_recorder/build/lib/nodes/__init__.py -> /home/f/data_collection/robdata_recorder_3.0/install/robdata_recorder/lib/python3.10/site-packages/nodes
+[0.624s] copying /home/f/data_collection/robdata_recorder_3.0/build/robdata_recorder/build/lib/nodes/episode_marker.py -> /home/f/data_collection/robdata_recorder_3.0/install/robdata_recorder/lib/python3.10/site-packages/nodes
+[0.624s] copying /home/f/data_collection/robdata_recorder_3.0/build/robdata_recorder/build/lib/nodes/export_raw_to_canonical.py -> /home/f/data_collection/robdata_recorder_3.0/install/robdata_recorder/lib/python3.10/site-packages/nodes
+[0.624s] creating /home/f/data_collection/robdata_recorder_3.0/install/robdata_recorder/lib/python3.10/site-packages/robdata_recorder
+[0.624s] creating /home/f/data_collection/robdata_recorder_3.0/install/robdata_recorder/lib/python3.10/site-packages/robdata_recorder/utils
+[0.624s] copying /home/f/data_collection/robdata_recorder_3.0/build/robdata_recorder/build/lib/robdata_recorder/utils/io.py -> /home/f/data_collection/robdata_recorder_3.0/install/robdata_recorder/lib/python3.10/site-packages/robdata_recorder/utils
+[0.624s] copying /home/f/data_collection/robdata_recorder_3.0/build/robdata_recorder/build/lib/robdata_recorder/utils/pose_math.py -> /home/f/data_collection/robdata_recorder_3.0/install/robdata_recorder/lib/python3.10/site-packages/robdata_recorder/utils
+[0.624s] copying /home/f/data_collection/robdata_recorder_3.0/build/robdata_recorder/build/lib/robdata_recorder/utils/time_align.py -> /home/f/data_collection/robdata_recorder_3.0/install/robdata_recorder/lib/python3.10/site-packages/robdata_recorder/utils
+[0.624s] copying /home/f/data_collection/robdata_recorder_3.0/build/robdata_recorder/build/lib/robdata_recorder/utils/config.py -> /home/f/data_collection/robdata_recorder_3.0/install/robdata_recorder/lib/python3.10/site-packages/robdata_recorder/utils
+[0.624s] copying /home/f/data_collection/robdata_recorder_3.0/build/robdata_recorder/build/lib/robdata_recorder/utils/__init__.py -> /home/f/data_collection/robdata_recorder_3.0/install/robdata_recorder/lib/python3.10/site-packages/robdata_recorder/utils
+[0.625s] copying /home/f/data_collection/robdata_recorder_3.0/build/robdata_recorder/build/lib/robdata_recorder/utils/check_npy.py -> /home/f/data_collection/robdata_recorder_3.0/install/robdata_recorder/lib/python3.10/site-packages/robdata_recorder/utils
+[0.625s] copying /home/f/data_collection/robdata_recorder_3.0/build/robdata_recorder/build/lib/robdata_recorder/__init__.py -> /home/f/data_collection/robdata_recorder_3.0/install/robdata_recorder/lib/python3.10/site-packages/robdata_recorder
+[0.625s] byte-compiling /home/f/data_collection/robdata_recorder_3.0/install/robdata_recorder/lib/python3.10/site-packages/nodes/export_canonical_to_lerobot.py to export_canonical_to_lerobot.cpython-310.pyc
+[0.628s] byte-compiling /home/f/data_collection/robdata_recorder_3.0/install/robdata_recorder/lib/python3.10/site-packages/nodes/trajectory_arbiter.py to trajectory_arbiter.cpython-310.pyc
+[0.628s] byte-compiling /home/f/data_collection/robdata_recorder_3.0/install/robdata_recorder/lib/python3.10/site-packages/nodes/qc_report.py to qc_report.cpython-310.pyc
+[0.628s] byte-compiling /home/f/data_collection/robdata_recorder_3.0/install/robdata_recorder/lib/python3.10/site-packages/nodes/replay_left_delta_from_parquet.py to replay_left_delta_from_parquet.cpython-310.pyc
+[0.629s] byte-compiling /home/f/data_collection/robdata_recorder_3.0/install/robdata_recorder/lib/python3.10/site-packages/nodes/recorder_node.py to recorder_node.cpython-310.pyc
+[0.632s] byte-compiling /home/f/data_collection/robdata_recorder_3.0/install/robdata_recorder/lib/python3.10/site-packages/nodes/__init__.py to __init__.cpython-310.pyc
+[0.632s] byte-compiling /home/f/data_collection/robdata_recorder_3.0/install/robdata_recorder/lib/python3.10/site-packages/nodes/episode_marker.py to episode_marker.cpython-310.pyc
+[0.634s] byte-compiling /home/f/data_collection/robdata_recorder_3.0/install/robdata_recorder/lib/python3.10/site-packages/nodes/export_raw_to_canonical.py to export_raw_to_canonical.cpython-310.pyc
+[0.636s] byte-compiling /home/f/data_collection/robdata_recorder_3.0/install/robdata_recorder/lib/python3.10/site-packages/robdata_recorder/utils/io.py to io.cpython-310.pyc
+[0.636s] byte-compiling /home/f/data_collection/robdata_recorder_3.0/install/robdata_recorder/lib/python3.10/site-packages/robdata_recorder/utils/pose_math.py to pose_math.cpython-310.pyc
+[0.636s] byte-compiling /home/f/data_collection/robdata_recorder_3.0/install/robdata_recorder/lib/python3.10/site-packages/robdata_recorder/utils/time_align.py to time_align.cpython-310.pyc
+[0.637s] byte-compiling /home/f/data_collection/robdata_recorder_3.0/install/robdata_recorder/lib/python3.10/site-packages/robdata_recorder/utils/config.py to config.cpython-310.pyc
+[0.637s] byte-compiling /home/f/data_collection/robdata_recorder_3.0/install/robdata_recorder/lib/python3.10/site-packages/robdata_recorder/utils/__init__.py to __init__.cpython-310.pyc
+[0.637s] byte-compiling /home/f/data_collection/robdata_recorder_3.0/install/robdata_recorder/lib/python3.10/site-packages/robdata_recorder/utils/check_npy.py to check_npy.cpython-310.pyc
+[0.637s] byte-compiling /home/f/data_collection/robdata_recorder_3.0/install/robdata_recorder/lib/python3.10/site-packages/robdata_recorder/__init__.py to __init__.cpython-310.pyc
+[0.637s] running install_data
+[0.637s] creating /home/f/data_collection/robdata_recorder_3.0/install/robdata_recorder/share/ament_index/resource_index/packages
+[0.638s] copying resource/robdata_recorder -> /home/f/data_collection/robdata_recorder_3.0/install/robdata_recorder/share/ament_index/resource_index/packages
+[0.638s] copying package.xml -> /home/f/data_collection/robdata_recorder_3.0/install/robdata_recorder/share/robdata_recorder
+[0.638s] creating /home/f/data_collection/robdata_recorder_3.0/install/robdata_recorder/share/robdata_recorder/configs
+[0.638s] copying configs/camera_spec.yaml -> /home/f/data_collection/robdata_recorder_3.0/install/robdata_recorder/share/robdata_recorder/configs
+[0.638s] copying configs/state_spec.yaml -> /home/f/data_collection/robdata_recorder_3.0/install/robdata_recorder/share/robdata_recorder/configs
+[0.638s] copying configs/action_spec.yaml -> /home/f/data_collection/robdata_recorder_3.0/install/robdata_recorder/share/robdata_recorder/configs
+[0.638s] copying configs/timebase_spec.yaml -> /home/f/data_collection/robdata_recorder_3.0/install/robdata_recorder/share/robdata_recorder/configs
+[0.638s] copying configs/episode_spec.yaml -> /home/f/data_collection/robdata_recorder_3.0/install/robdata_recorder/share/robdata_recorder/configs
+[0.638s] copying configs/frame_spec.yaml -> /home/f/data_collection/robdata_recorder_3.0/install/robdata_recorder/share/robdata_recorder/configs
+[0.638s] copying configs/storage_spec.yaml -> /home/f/data_collection/robdata_recorder_3.0/install/robdata_recorder/share/robdata_recorder/configs
+[0.638s] copying configs/qc_spec.yaml -> /home/f/data_collection/robdata_recorder_3.0/install/robdata_recorder/share/robdata_recorder/configs
+[0.638s] running install_egg_info
+[0.647s] Copying ../build/robdata_recorder/robdata_recorder.egg-info to /home/f/data_collection/robdata_recorder_3.0/install/robdata_recorder/lib/python3.10/site-packages/robdata_recorder-0.1.0-py3.10.egg-info
+[0.648s] running install_scripts
+[0.665s] Installing episode_marker script to /home/f/data_collection/robdata_recorder_3.0/install/robdata_recorder/lib/robdata_recorder
+[0.665s] Installing export_lerobot script to /home/f/data_collection/robdata_recorder_3.0/install/robdata_recorder/lib/robdata_recorder
+[0.666s] Installing qc_report script to /home/f/data_collection/robdata_recorder_3.0/install/robdata_recorder/lib/robdata_recorder
+[0.666s] Installing recorder_node script to /home/f/data_collection/robdata_recorder_3.0/install/robdata_recorder/lib/robdata_recorder
+[0.666s] Installing trajectory_arbiter script to /home/f/data_collection/robdata_recorder_3.0/install/robdata_recorder/lib/robdata_recorder
+[0.666s] writing list of installed files to '/home/f/data_collection/robdata_recorder_3.0/build/robdata_recorder/install.log'
+[0.680s] Invoked command in '/home/f/data_collection/robdata_recorder_3.0/robdata_recorder' returned '0': PYTHONPATH=/home/f/data_collection/robdata_recorder_3.0/build/robdata_recorder/prefix_override:/usr/lib/python3/dist-packages/colcon_core/task/python/colcon_distutils_commands:/home/f/data_collection/robdata_recorder_3.0/install/robdata_recorder/lib/python3.10/site-packages:${PYTHONPATH} /usr/bin/python3 -W ignore:setup.py install is deprecated -W ignore:easy_install command is deprecated setup.py egg_info --egg-base ../build/robdata_recorder build --build-base /home/f/data_collection/robdata_recorder_3.0/build/robdata_recorder/build install --record /home/f/data_collection/robdata_recorder_3.0/build/robdata_recorder/install.log --single-version-externally-managed install_data
