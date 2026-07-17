@@ -42,88 +42,31 @@ action_source:
 
   
 
-  # gripper_cmd_abs:
-  #   enabled: true
-  #   topic: /robot/api/io/state
-  #   msg_type: interfaces/msg/Modbus
-  # source_type: shared_key_value_stream
-  # mapping:
-  #   left_key: an_out_d9710
-  #   right_key: an_out_d9711
-  # value_map:
-  #   open: "2"
-  #   closed: "1"
-  #   default: "0"
-  # normalize_to:
-  #   open: 1.0
-  #   closed: 0.0
-  #   default: 0.5
-  # expected_hz: 30
-  # semantics: executed_gripper_output_state
-
-    # semantics: absolute_target_gripper
-    # left:
-    #   topic: /left_finger/finger_cmd
-    #   msg_type: std_msgs/msg/Int8
-    #   expected_hz: 30
-    # right:
-    #   topic: /right_finger/finger_cmd
-    #   msg_type: std_msgs/msg/Int8
-    #   expected_hz: 30
-    # units: normalized_0_1
-
   gripper_cmd_abs:
-    enabled: false
-    # 仅保留配置占位。当前导出 action 直接由 next_state 构造，不再依赖 gripper_cmd 映射。
-    topic: /gripper_left/cmd
-    msg_type: std_msgs/msg/UInt8
-    side: left
+    enabled: true
+    # 记录 PLC 夹爪指令：an_out_d9746=左，an_out_d9747=右。
+    # 该流会写入 gripper_cmd.jsonl；当前 canonical action 仍由 next_state 构造。
+    topic: /robot/api/io/cmd
+    msg_type: interfaces/msg/Modbus
+    source_type: shared_key_value_stream
+    mapping:
+      left_key: an_out_d9746
+      right_key: an_out_d9747
+    value_map:
+      open: "1"
+      closed: "2"
+    output_values:
+      open: 1.0
+      closed: 2.0
+      default: 1.0
     expected_hz: 30
-    units: raw_uint8
+    units: plc_raw_1_open_2_closed
+    semantics: commanded_gripper_state
 
 
 canonical_actions:
-  # action_abs:
-  #   order:
-  #     - left_ee_pos(3)
-  #     - left_ee_quat(4)
-  #     - right_ee_pos(3)
-  #     - right_ee_quat(4)
-  #     - gripper_left(1)
-  #     - gripper_right(1)
-  #   units:
-  #     pos: meters
-  #     quat: unit_quaternion_xyzw
-  #     gripper: normalized_0_1
-
   action_abs:
     order:
       - next_state(44)
     units:
       next_state: same_as_state
-
-  # action_delta:
-  #   derived_from: action_abs
-  #   rotation_representation: rotvec
-  #   order:
-  #     - left_dpos(3)
-  #     - left_drotvec(3)
-  #     - right_dpos(3)
-  #     - right_drotvec(3)
-  #     - dgripper_left(1)
-  #     - dgripper_right(1)
-  #   units:
-  #     dpos: meters
-  #     drotvec: radians
-  #     dgripper: normalized_0_1
-  action_delta:
-    derived_from: action_abs
-    order: 
-      - d_action_abs(44)
-    units:
-      d_action_abs: per_step
-
-safety_limits:
-  delta_limits_per_step: 
-    dq_max_rad: 0.087
-    dgripper_max: 0.1

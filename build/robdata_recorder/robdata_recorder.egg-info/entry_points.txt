@@ -1,6 +1,0 @@
-[console_scripts]
-episode_marker = nodes.episode_marker:main
-export_lerobot = nodes.export_lerobot:main
-qc_report = nodes.qc_report:main
-recorder_node = nodes.recorder_node:main
-trajectory_arbiter = nodes.trajectory_arbiter:main

@@ -1,4 +1,0 @@
-setuptools
-pyyaml
-numpy
-opencv-python

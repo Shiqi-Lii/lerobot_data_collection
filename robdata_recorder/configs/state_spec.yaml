@@ -16,12 +16,23 @@ joint_states:
 
 gripper_state:
   enabled: true
-  # 直接订阅左夹爪状态（UInt8）：0=open, 1=closed，不做映射
-  topic: /gripper_left/state
-  msg_type: std_msgs/msg/UInt8
-  side: left
+  # PLC 夹爪实际状态：an_out_d9746=左，an_out_d9747=右。
+  # 最终数据保留 PLC 原始语义：1=放开，2=夹紧，缺失时填 1。
+  topic: /robot/api/io/state
+  msg_type: interfaces/msg/Modbus
+  source_type: shared_key_value_stream
+  mapping:
+    left_key: an_out_d9746
+    right_key: an_out_d9747
+  value_map:
+    open: "1"
+    closed: "2"
+  output_values:
+    open: 1.0
+    closed: 2.0
+    default: 1.0
   expected_hz: 30
-  units: raw_uint8
+  units: plc_raw_1_open_2_closed
 
 ee_pose:
     enabled: true

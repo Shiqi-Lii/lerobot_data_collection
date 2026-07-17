@@ -1,2 +1,0 @@
-/home/f/.local/lib/python3.10/site-packages/setuptools/_distutils/dist.py:276: UserWarning: 'licence' distribution option is deprecated; use 'license'
-  warnings.warn(msg)

@@ -1,9 +1,7 @@
 version: 0.3.0
 timebase_hz: 30
 
-# order: [top, wrist_left, wrist_right]
-# order: [top]
-order: [top, waist]
+order: [top]
 
 cameras:
   - name: top
@@ -26,24 +24,17 @@ cameras:
       format: frames
       image_ext: jpg
 
-  - name: waist
-    role: global_overview
-    topic: /camera_02/color/image_raw
-    msg_type: sensor_msgs/msg/Image
-    fps_expected: 30
-    resolution: [640, 480]
-    encoding: rgb8
-    # intrinsics:
-    #   fx: 500.0
-    #   fy: 500.0
-    #   cx: 320.0
-    #   cy: 240.0
-    # extrinsics:
-    #   rotation: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
-    #   translation: [0.0, 0.0, 1.0]
-    storage:
-      format: frames
-      image_ext: jpg
+  # waist视角暂时停用。需要恢复时，取消下方配置注释并将waist加入order。
+  # - name: waist
+  #   role: global_overview
+  #   topic: /camera_02/color/image_raw
+  #   msg_type: sensor_msgs/msg/Image
+  #   fps_expected: 30
+  #   resolution: [640, 480]
+  #   encoding: rgb8
+  #   storage:
+  #     format: frames
+  #     image_ext: jpg
     
   # - name: wrist_left
   #   intrinsics:  
@@ -90,4 +81,3 @@ cameras:
   #     format: mp4
   #     codec: h264
   #     container_fps: 30
-  

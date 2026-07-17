@@ -64,11 +64,11 @@ class Recorder(Node):
         # task config
         task_cfg = self.spec.episode.get("task", {})
         self.task_table = task_cfg.get("task_table", {})
-
-        self.current_task_id = task_cfg.get("default_task", "towel_fold_once")
-        default_item = self.task_table.get(self.current_task_id, {})
-        self.current_instruction = default_item.get("instruction", "Fold the towel in half once.")
-        self.current_fold_stage = int(default_item.get("fold_stage", 1))
+        if not self.task_table:
+            raise RuntimeError("No task configured in episode_spec.yaml task_table")
+        self.current_task_id = next(iter(self.task_table.keys()))
+        initial_item = self.task_table[self.current_task_id]
+        self.current_instruction = str(initial_item.get("instruction", ""))
 
         # subscribe episode_event
         ep_topic = self.spec.episode.get("episode_event", {}).get("topic", "/episode_event")  # 读取topic
@@ -86,8 +86,9 @@ class Recorder(Node):
         
         self.get_logger().info(f"Recorder started. cfg_dir={cfg_dir}, raw_root={self.raw_root}")
         self.get_logger().info(f"Resume episode id from existing raw_root, current max ep_id={self.ep_id}")
-        self.get_logger().info(f"Default task loaded: task_id={self.current_task_id},"
-                               f"instruction={self.current_instruction}, fold_stage={self.current_fold_stage}")
+        self.get_logger().info(
+            f"Task loaded: task_id={self.current_task_id}, instruction={self.current_instruction}"
+        )
         # self.get_logger().info("Minimal mode: only listens episode_event; streams are placeholders.")
     
     # 扫描 raw_root 下已有的 ep_* 目录，返回当前最大的 ep_id
@@ -290,14 +291,14 @@ class Recorder(Node):
     def ros_time_to_float(self, stamp) -> float:
         return float(stamp.sec) + float(stamp.nanosec) * 1e-9
     
-    def normalize_gripper_value(self, raw_value: Optional[str], value_map: Dict[str, str], normalize_to: Dict[str, float]) -> float:  # 把原始夹爪值映射成 0~1
+    def map_gripper_value(self, raw_value: Optional[str], value_map: Dict[str, str], output_values: Dict[str, float]) -> float:
         if raw_value is None:
-            return float(normalize_to.get("default", 0.5))
+            return float(output_values.get("default", 1.0))
         if raw_value == value_map.get("open"):
-            return float(normalize_to.get("open", 1.0))
+            return float(output_values.get("open", 1.0))
         if raw_value == value_map.get("closed"):
-            return float(normalize_to.get("closed", 0.0))
-        return float(normalize_to.get("default", 0.5))
+            return float(output_values.get("closed", 2.0))
+        return float(output_values.get("default", 1.0))
     
     # episode_event 回调
     def on_episode_event(self, msg: String) -> None:
@@ -329,12 +330,10 @@ class Recorder(Node):
         item = self.task_table[task_id]
         self.current_task_id = task_id
         self.current_instruction = item.get("instruction", "")
-        self.current_fold_stage = int(item.get("fold_stage", -1))
 
         self.get_logger().info(
             f"Current task updated: task_id={self.current_task_id},"
-            f"Instruction={self.current_instruction},"
-            f"Fold_stage={self.current_fold_stage}"
+            f"Instruction={self.current_instruction}"
         )
 
     # 开始episode
@@ -369,11 +368,8 @@ class Recorder(Node):
                 "storage": self.spec.storage.get("version"),
                 "qc": self.spec.qc.get("version"),
             },
-            # "task_id": self.spec.episode.get("task", {}).get("default_task_id", "towel_fold_half"),  # 默认task
-            # "instruction": self.spec.episode.get("task", {}).get("default_instruction", "Fold the towel in half."),  # 默认指令
             "task_id": self.current_task_id,  # task_id
             "instruction": self.current_instruction,  # 指令
-            "fold_stage": self.current_fold_stage,
             "operator_id": "luze",  # 操作员
             "robot_id": "yongsun",  # 机器人编号
             "camera_setup_version": "0.3.0",  # 相机安装版本
@@ -382,8 +378,7 @@ class Recorder(Node):
         write_json(os.path.join(self.ep_dir, "meta.json"), self.ep_meta)
         self.get_logger().info(
             f"Starting episode with task_id={self.current_task_id},"
-            f"instruction={self.current_instruction},"
-            f"fold_stage={self.current_fold_stage}"
+            f"instruction={self.current_instruction}"
         )
         self.get_logger().info(f"Episode START: {self.ep_dir}")
 
@@ -509,7 +504,7 @@ class Recorder(Node):
         left_key = gripper_cfg.get("mapping", {}).get("left_key", "an_out_d9710")
         right_key = gripper_cfg.get("mapping", {}).get("right_key", "an_out_d9711")
         value_map = gripper_cfg.get("value_map", {}) 
-        normalize_to = gripper_cfg.get("normalize_to", {}) 
+        output_values = gripper_cfg.get("output_values", {})
 
         left_val, right_val = self.extract_gripper_val_from_modbus(msg, left_key, right_key)
 
@@ -528,8 +523,8 @@ class Recorder(Node):
             # "source_value": str(msg.values),  
             "gripper_left_raw": self.latest_gripper_state_left_raw,
             "gripper_right_raw": self.latest_gripper_state_right_raw, 
-            "gripper_left": self.normalize_gripper_value(self.latest_gripper_state_left_raw, value_map, normalize_to),  
-            "gripper_right": self.normalize_gripper_value(self.latest_gripper_state_right_raw, value_map, normalize_to),  
+            "gripper_left": self.map_gripper_value(self.latest_gripper_state_left_raw, value_map, output_values),
+            "gripper_right": self.map_gripper_value(self.latest_gripper_state_right_raw, value_map, output_values),
         }
         self.buf_gripper_state.append(row) 
 
@@ -544,11 +539,11 @@ class Recorder(Node):
         if side == "right":
             self.latest_gripper_state_right_raw = raw_val
             gripper_right = val
-            gripper_left = 0.0 if self.latest_gripper_state_left_raw is None else float(self.latest_gripper_state_left_raw)
+            gripper_left = 1.0 if self.latest_gripper_state_left_raw is None else float(self.latest_gripper_state_left_raw)
         else:
             self.latest_gripper_state_left_raw = raw_val
             gripper_left = val
-            gripper_right = 0.0 if self.latest_gripper_state_right_raw is None else float(self.latest_gripper_state_right_raw)
+            gripper_right = 1.0 if self.latest_gripper_state_right_raw is None else float(self.latest_gripper_state_right_raw)
 
         row = {
             "t_wall": time.time(),
@@ -595,7 +590,7 @@ class Recorder(Node):
         left_key = gripper_cfg.get("mapping", {}).get("left_key", "an_out_d9710")
         right_key = gripper_cfg.get("mapping", {}).get("right_key", "an_out_d9711")
         value_map = gripper_cfg.get("value_map", {})
-        normalize_to = gripper_cfg.get("normalize_to", {})
+        output_values = gripper_cfg.get("output_values", {})
 
         left_val, right_val = self.extract_gripper_val_from_modbus(msg, left_key, right_key)
 
@@ -614,8 +609,8 @@ class Recorder(Node):
             # "source_value": str(msg.values),  
             "gripper_left_raw": self.latest_gripper_cmd_left_raw, 
             "gripper_right_raw": self.latest_gripper_cmd_right_raw, 
-            "gripper_left": self.normalize_gripper_value(self.latest_gripper_cmd_left_raw, value_map, normalize_to), 
-            "gripper_right": self.normalize_gripper_value(self.latest_gripper_cmd_right_raw, value_map, normalize_to),  
+            "gripper_left": self.map_gripper_value(self.latest_gripper_cmd_left_raw, value_map, output_values),
+            "gripper_right": self.map_gripper_value(self.latest_gripper_cmd_right_raw, value_map, output_values),
             "semantics": "executed_gripper_output_state",  
         }
         self.buf_gripper_cmd.append(row) 
@@ -631,11 +626,11 @@ class Recorder(Node):
         if side == "right":
             self.latest_gripper_cmd_right_raw = raw_val
             gripper_right = val
-            gripper_left = 0.0 if self.latest_gripper_cmd_left_raw is None else float(self.latest_gripper_cmd_left_raw)
+            gripper_left = 1.0 if self.latest_gripper_cmd_left_raw is None else float(self.latest_gripper_cmd_left_raw)
         else:
             self.latest_gripper_cmd_left_raw = raw_val
             gripper_left = val
-            gripper_right = 0.0 if self.latest_gripper_cmd_right_raw is None else float(self.latest_gripper_cmd_right_raw)
+            gripper_right = 1.0 if self.latest_gripper_cmd_right_raw is None else float(self.latest_gripper_cmd_right_raw)
 
         row = {
             "t_wall": time.time(),

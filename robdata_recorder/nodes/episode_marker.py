@@ -145,18 +145,11 @@ class EpisodeMarker(Node):
         self.home_extra_wait_sec = float(homing_cfg.get("extra_wait_sec", 0.2))
 
         if not self.task_table:
-            self.get_logger().warn("No task found in episode_spec.yaml task_table, fallback to default task.")
-            self.task_table = {"towel_fold_once": {"instruction": "Fold the towel in half once.", "fold_stage": 1}}
+            raise RuntimeError("No task configured in episode_spec.yaml task_table")
 
-        default_task = task_cfg.get("default_task", "")
-        if default_task in self.task_table:
-            self.current_task = default_task
-        else:
-            self.current_task = next(iter(self.task_table.keys()))
+        self.current_task = next(iter(self.task_table.keys()))
 
         self.command_key_map: Dict[str, str] = {
-            "s": "start",
-            "c": "stop_success",
             "f": "stop_fail",
             "d": "discard",
             "v": "show",
@@ -164,6 +157,7 @@ class EpisodeMarker(Node):
             "q": "quit",
         }
         self.task_num_map: Dict[str, str] = {}
+        self.recording_active = False
         self._build_task_shortcuts()
 
         self.get_logger().info("EpisodeMarker ready.")
@@ -201,6 +195,13 @@ class EpisodeMarker(Node):
         self.get_logger().info(f"任务已切换为: {task} | 指令: {instruction}")
 
     def publish_episode_event(self, event: str) -> None:
+        if event == "start" and self.recording_active:
+            self.get_logger().warn("当前episode已在录制，忽略重复start。")
+            return
+        if event in {"stop_success", "stop_fail", "discard"} and not self.recording_active:
+            self.get_logger().warn(f"当前没有正在录制的episode，忽略{event}。")
+            return
+
         if event == "start":
             if self.start_with_homing:
                 if self.teleop_guard_enabled:
@@ -216,12 +217,15 @@ class EpisodeMarker(Node):
             msg = String()
             msg.data = event
             self.pub_ep.publish(msg)
+            self.recording_active = True
             self.get_logger().info(f"任务为 {self.current_task}，开始录入数据...")
             return
 
         msg = String()
         msg.data = event
         self.pub_ep.publish(msg)
+        if event in {"stop_success", "stop_fail", "discard"}:
+            self.recording_active = False
         if event == "stop_success":
             self.get_logger().info(f"任务为 {self.current_task}，停止录入，并成功。")
         elif event == "stop_fail":
@@ -230,6 +234,10 @@ class EpisodeMarker(Node):
             self.get_logger().info(f"任务为 {self.current_task}，当前episode已丢弃，不保存。")
         else:
             self.get_logger().info(f"任务为 {self.current_task}，收到事件: {event}")
+
+    def toggle_recording(self) -> None:
+        event = "stop_success" if self.recording_active else "start"
+        self.publish_episode_event(event)
 
     def _build_home_trajectory(self, joint_names: List[str], positions: List[float], time_sec: float) -> JointTrajectory:
         point = JointTrajectoryPoint()
@@ -341,8 +349,7 @@ class EpisodeMarker(Node):
 
     def print_help(self) -> None:
         print("\n可用快捷键:")
-        print("  s -> 回位后 start（按配置可启用左/右臂）")
-        print("  c -> stop_success")
+        print("  空格 -> 开始录制 / 成功结束并保存（交替切换）")
         print("  f -> stop_fail")
         print("  d -> discard（丢弃当前episode，不保存）")
         print("  v -> show current task")
@@ -398,7 +405,7 @@ class EpisodeMarker(Node):
         if s.startswith("task "):
             parts = s.split(maxsplit=1)
             if len(parts) != 2:
-                print("Usage: task towel_fold_once")
+                print("Usage: task <task_id>")
                 return True
 
             task = parts[1].strip()
@@ -446,6 +453,13 @@ class EpisodeMarker(Node):
                 ch = sys.stdin.read(1)
                 if ch == "\x03":  # Ctrl+C
                     break
+
+                if ch == " ":
+                    print("")
+                    self.toggle_recording()
+                    line_buffer = ""
+                    print("> ", end="", flush=True)
+                    continue
 
                 key = ch.lower()
                 mapped_cmd = self.command_key_map.get(key)

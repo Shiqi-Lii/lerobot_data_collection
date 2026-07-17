@@ -313,7 +313,6 @@ def export_one_episode(ep_dir: str, out_root: str, spec: SpecBundle) -> None:
     # initialize output
     state = np.zeros((T, 44), dtype=np.float32)
     action_abs = np.zeros((T, 44), dtype=np.float32)
-    action_delta = np.zeros((T, 44), dtype=np.float32)
 
     # initialize output structure
     stats = {
@@ -338,7 +337,9 @@ def export_one_episode(ep_dir: str, out_root: str, spec: SpecBundle) -> None:
     dt_tcp_left: List[float] = []
     dt_tcp_right: List[float] = []
     dt_gripper_state: List[float] = []
-    default_gripper = 0.0
+    default_gripper = float(
+        spec.state.get("gripper_state", {}).get("output_values", {}).get("default", 1.0)
+    )
 
     # align camera images
     aligned_camera_rows: Dict[str, List[Optional[Dict[str, Any]]]] = {}
@@ -433,12 +434,6 @@ def export_one_episode(ep_dir: str, out_root: str, spec: SpecBundle) -> None:
         action_abs[:-1, :] = state[1:, :]
         action_abs[-1, :] = state[-1, :]
 
-    # --------- action_delta ----------
-    if T > 0:
-        action_delta[0, :] = 0.0
-    if T > 1:
-        action_delta[1:, :] = action_abs[1:, :] - action_abs[:-1, :]
-
     # alignment error statistics
     for key, arr in [
         ("joint_states", dt_joint),
@@ -457,7 +452,6 @@ def export_one_episode(ep_dir: str, out_root: str, spec: SpecBundle) -> None:
     np.save(os.path.join(out_ep_dir, "timestamps.npy"), timestamps)
     np.save(os.path.join(out_ep_dir, "state.npy"), state)
     np.save(os.path.join(out_ep_dir, "action_abs.npy"), action_abs)
-    np.save(os.path.join(out_ep_dir, "action_delta.npy"), action_delta)
 
     # -------- copy aligned images for all cameras ----------
     for cam_name, rows in aligned_camera_rows.items():
@@ -479,7 +473,7 @@ def export_one_episode(ep_dir: str, out_root: str, spec: SpecBundle) -> None:
     print(f"[OK] exported {ep_name} -> {out_ep_dir}")
     print(
         f" frames={T}, state.shape={state.shape},"
-        f"action_abs.shape={action_abs.shape}, action_delta.shape={action_delta.shape}"
+        f"action_abs.shape={action_abs.shape}"
     )
 
 

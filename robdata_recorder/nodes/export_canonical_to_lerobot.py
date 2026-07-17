@@ -1,502 +1,386 @@
-import os
-import json
-import glob
+"""Export Canonical episodes to the LeRobot v2.1 on-disk format."""
+
 import argparse
-from typing import Any, Dict, List, Tuple, Set
+import glob
+import json
+import os
+import subprocess
+from typing import Any, Dict, List, Set, Tuple
 
 import cv2
 import numpy as np
 import pandas as pd
 
-from robdata_recorder.robdata_recorder.utils.io import load_json, load_jsonl, write_json, write_jsonl, write_parquet
+try:
+    # Installed ROS 2 Python package.
+    from robdata_recorder.utils.io import load_json, write_json, write_jsonl, write_parquet
+except ModuleNotFoundError:
+    # Source-tree invocation: python -m robdata_recorder.nodes...
+    from robdata_recorder.robdata_recorder.utils.io import load_json, write_json, write_jsonl, write_parquet
 
 
-# ============= slicing utils =============
-def chunk_list(items: List[Any], chunk_size: int) -> List[List[Any]]:
-    if chunk_size <= 0:
-        raise ValueError(f"chunk_size must > 0, got {chunk_size}")
-    return [items[i:i + chunk_size] for i in range(0, len(items), chunk_size)]
+CODEBASE_VERSION = "v2.1"
+DEFAULT_CHUNKS_SIZE = 1000
 
-# ============= scan canonical episode ===============
+
 def scan_episode_dirs(canonical_root: str, recursive: bool = False) -> List[str]:
     canonical_root = os.path.abspath(canonical_root)
-
-    patterns = []
-    if recursive:
-        patterns.extend([
-            os.path.join(canonical_root, "**", "episodes", "ep_*"),
-            os.path.join(canonical_root, "**", "ep_*"),
-        ])
-    else:
-        patterns.extend([
-            os.path.join(canonical_root, "episodes", "ep_*"),
-            os.path.join(canonical_root, "ep_*"),
-        ])
-
+    patterns = (
+        [os.path.join(canonical_root, "**", "episodes", "ep_*"), os.path.join(canonical_root, "**", "ep_*")]
+        if recursive
+        else [os.path.join(canonical_root, "episodes", "ep_*"), os.path.join(canonical_root, "ep_*")]
+    )
     ep_dirs: Set[str] = set()
-    for pat in patterns:
-        for p in glob.glob(pat, recursive=recursive):
-            if os.path.isdir(p):
-                ep_dirs.add(os.path.abspath(p))
-    
+    for pattern in patterns:
+        ep_dirs.update(os.path.abspath(path) for path in glob.glob(pattern, recursive=recursive) if os.path.isdir(path))
     return sorted(ep_dirs)
 
-# ============= collect task and map =============
-def read_instruction_from_episode(ep_dir: str) -> str:
+
+def read_task(ep_dir: str) -> str:
     instruction_path = os.path.join(ep_dir, "instruction.txt")
-    if os.path.exists(instruction_path):
-        with open(instruction_path, "r", encoding="utf-8") as f:
-            text = f.read().strip()
-            if text:
-                return text
-    
+    if os.path.isfile(instruction_path):
+        with open(instruction_path, "r", encoding="utf-8") as file:
+            task = file.read().strip()
+            if task:
+                return task
     meta_path = os.path.join(ep_dir, "meta.json")
-    if os.path.exists(meta_path):
-        meta = load_json(meta_path)
-        text = str(meta.get("instruction", "")).strip()
-        if text:
-            return text
+    if os.path.isfile(meta_path):
+        task = str(load_json(meta_path).get("instruction", "")).strip()
+        if task:
+            return task
+    return "unknown task"
 
-    return ""
 
-def read_task_info_from_episode(ep_dir: str) -> Dict[str, Any]:
-    meta_path = os.path.join(ep_dir, "meta.json")
-    task_id = None
-    instruction = ""
+def build_task_map(ep_dirs: List[str]) -> Dict[str, int]:
+    return {task: index for index, task in enumerate(sorted({read_task(ep_dir) for ep_dir in ep_dirs}))}
 
-    if os.path.exists(meta_path):
-        meta = load_json(meta_path)
-        task_id = meta.get("task_id", None)
-        instruction = str(meta.get("instruction", "")).strip()
 
-    if not instruction:
-        instruction = read_instruction_from_episode(ep_dir)
-
-    if not task_id:
-        task_id = instruction if instruction else "unknown_task"
-
-    return {
-        "task_id": str(task_id),
-        "instruction": instruction,
-    }
-
-def collect_task_records(ep_dirs: List[str]) -> List[Dict[str, Any]]:
-    return [read_task_info_from_episode(ep_dir) for ep_dir in ep_dirs]
-
-def build_task_map(task_records: List[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
-    uniq: Dict[str, str] = {}
-    for item in task_records:
-        task_id = item["task_id"]
-        instruction = item["instruction"]
-        if task_id not in uniq:
-            uniq[task_id] = instruction
-
-    sorted_task_ids = sorted(uniq.keys())
-
-    task_map: Dict[str, Dict[str, Any]] = {}
-    for idx, task_id in enumerate(sorted_task_ids):
-        task_map[task_id] = {
-            "task_index": idx,
-            "instruction": uniq[task_id],
-        }
-    return task_map
-
-def save_tasks_jsonl(task_map: Dict[str, Dict[str, Any]], out_path: str) -> None:
-    rows = []
-    for task_id, item in sorted(task_map.items(), key=lambda x: x[1]["task_index"]):
-        rows.append({
-            "task_index": int(item["task_index"]),
-            "task_id": task_id,
-            "instruction": item["instruction"],
-        })
-    write_jsonl(out_path, rows)
-
-def get_episode_task_index(ep_dir: str, task_map: Dict[str, Dict[str, Any]]) -> int:
-    info = read_task_info_from_episode(ep_dir)
-    task_id = info["task_id"]
-    if task_id not in task_map:
-        raise KeyError(f"task_id={task_id} not found in task_map")
-    return int(task_map[task_id]["task_index"])
-
-# ========== find cameras and build video
 def discover_camera_names(ep_dir: str) -> List[str]:
     obs_dir = os.path.join(ep_dir, "obs")
     if not os.path.isdir(obs_dir):
         return []
+    return sorted(name for name in os.listdir(obs_dir) if os.path.isdir(os.path.join(obs_dir, name)))
 
-    cams = []
-    for name in sorted(os.listdir(obs_dir)):
-        p = os.path.join(obs_dir, name)
-        if os.path.isdir(p):
-            cams.append(name)
-    return cams
 
-def collect_aligned_image_paths(file_ep_dirs: List[str], camera_name: str) -> List[str]:
-    all_img_paths: List[str] = []
+def collect_image_paths(ep_dir: str, camera_name: str) -> List[str]:
+    image_dir = os.path.join(ep_dir, "obs", camera_name)
+    paths: List[str] = []
+    for extension in ("*.jpg", "*.jpeg", "*.png"):
+        paths.extend(glob.glob(os.path.join(image_dir, extension)))
+    return sorted(paths)
 
-    for ep_dir in file_ep_dirs:
-        img_dir = os.path.join(ep_dir, "obs", camera_name)
-        if not os.path.isdir(img_dir):
-            continue
-        
-        img_paths = sorted(glob.glob(os.path.join(img_dir, "*.jpg")))
-        if not img_paths:
-            img_paths = sorted(glob.glob(os.path.join(img_dir, "*.png")))
 
-        all_img_paths.extend(img_paths)
-
-    return all_img_paths
-
-def build_video_for_camera(file_ep_dirs: List[str], camera_name: str, out_video_path: str, fps: int = 30) -> None:
-    img_paths = collect_aligned_image_paths(file_ep_dirs, camera_name)
-    if not img_paths:
-        raise RuntimeError(f"No images found for camera: {camera_name}")
-
-    first_img = cv2.imread(img_paths[0])
-    if first_img is None:
-        raise RuntimeError(f"Failed to read first image: {img_paths[0]}")
-
-    h, w = first_img.shape[:2]
-
-    os.makedirs(os.path.dirname(out_video_path), exist_ok=True)
-
-    fourcc = cv2.VideoWriter_fourcc(*"mp4v")
-    writer = cv2.VideoWriter(out_video_path, fourcc, fps, (w, h))
-
-    count = 0
-    for img_path in img_paths:
-        img = cv2.imread(img_path)
-        if img is None:
-            raise RuntimeError(f"Failed to read image: {img_path}")
-        if img.shape[:2] != (h, w):
-            raise RuntimeError(f"Image size mismatch: {img_path}")
-        writer.write(img)
-        count += 1
-
-    writer.release()
-
-    print(f"[video] camera={camera_name}, frames={count}, size=({w},{h}), fps={fps}")
-    print(f"[video] saved: {out_video_path}")
-
-def build_all_camera_videos_for_file(
-    file_ep_dirs: List[str],
-    camera_names: List[str],
-    out_root: str,
-    chunk_idx: int,
-    file_idx: int,
-    fps: int = 30,
-) -> None:
-    for camera_name in camera_names:
-        out_video_path = os.path.join(
-            out_root,
-            "videos",
-            camera_name,
-            f"chunk-{chunk_idx:03d}",
-            f"file-{file_idx:03d}.mp4",
-        )
-        build_video_for_camera(file_ep_dirs, camera_name, out_video_path, fps=fps)
-
-# =========== build tabular ==============
 def load_episode_arrays(ep_dir: str) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-    timestamps = np.load(os.path.join(ep_dir, "timestamps.npy"))
-    state = np.load(os.path.join(ep_dir, "state.npy"))
-    action = np.load(os.path.join(ep_dir, "action_abs.npy"))
+    timestamps = np.asarray(np.load(os.path.join(ep_dir, "timestamps.npy"))).reshape(-1)
+    state = np.asarray(np.load(os.path.join(ep_dir, "state.npy")), dtype=np.float32)
+    action = np.asarray(np.load(os.path.join(ep_dir, "action_abs.npy")), dtype=np.float32)
+    if state.ndim != 2 or action.ndim != 2:
+        raise ValueError(f"{ep_dir}: state/action must be 2-D, got {state.shape}/{action.shape}")
+    if not (len(timestamps) == len(state) == len(action)) or len(timestamps) == 0:
+        raise ValueError(
+            f"{ep_dir}: timestamps/state/action lengths must be equal and non-zero, "
+            f"got {len(timestamps)}/{len(state)}/{len(action)}"
+        )
+    if not np.isfinite(state).all() or not np.isfinite(action).all():
+        raise ValueError(f"{ep_dir}: state/action contains NaN or Inf")
     return timestamps, state, action
 
-def build_rows_from_one_episode(
-    ep_dir: str,
-    episode_index: int,
-    task_index: int,
-    global_index_start: int,
-) -> Tuple[List[Dict[str, Any]], int]:
-    ep_name = os.path.basename(ep_dir)
 
-    timestamps, state, action = load_episode_arrays(ep_dir)
+def validate_episode_images(ep_dir: str, camera_names: List[str], frame_count: int) -> Dict[str, List[str]]:
+    actual = discover_camera_names(ep_dir)
+    missing = sorted(set(camera_names) - set(actual))
+    if missing:
+        raise ValueError(f"{ep_dir}: missing selected cameras {missing}; available cameras are {actual}")
+    result: Dict[str, List[str]] = {}
+    for camera_name in camera_names:
+        paths = collect_image_paths(ep_dir, camera_name)
+        if len(paths) != frame_count:
+            raise ValueError(
+                f"{ep_dir}: camera {camera_name} has {len(paths)} images, expected {frame_count}; "
+                "LeRobot v2.1 requires one video frame per tabular frame"
+            )
+        result[camera_name] = paths
+    return result
 
-    rows: List[Dict[str, Any]] = []
-    global_index = global_index_start
-    num_frames = len(timestamps)
 
-    for i in range(num_frames):
-        rows.append({
-            "index": int(global_index),
-            "episode_index": int(episode_index),
-            "frame_index": int(i),
-            "timestamp": float(timestamps[i]),
-            "observation.state": state[i].astype(np.float32).tolist(),
-            "action": action[i].astype(np.float32).tolist(),
-            "task_index": int(task_index),
-        })
-        global_index += 1
+def build_h264_video(image_paths: List[str], output_path: str, fps: int) -> Tuple[int, int]:
+    first = cv2.imread(image_paths[0], cv2.IMREAD_COLOR)
+    if first is None:
+        raise RuntimeError(f"Cannot read image: {image_paths[0]}")
+    height, width = first.shape[:2]
+    os.makedirs(os.path.dirname(output_path), exist_ok=True)
+    command = [
+        "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+        "-f", "rawvideo", "-pix_fmt", "bgr24", "-s:v", f"{width}x{height}",
+        "-r", str(fps), "-i", "pipe:0", "-an", "-c:v", "libx264",
+        "-preset", "medium", "-crf", "23", "-pix_fmt", "yuv420p",
+        "-movflags", "+faststart", output_path,
+    ]
+    try:
+        process = subprocess.Popen(command, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+    except FileNotFoundError as exc:
+        raise RuntimeError("FFmpeg is required for H.264 export") from exc
+    try:
+        assert process.stdin is not None
+        for image_path in image_paths:
+            image = cv2.imread(image_path, cv2.IMREAD_COLOR)
+            if image is None or image.shape[:2] != (height, width):
+                raise RuntimeError(f"Unreadable image or inconsistent resolution: {image_path}")
+            process.stdin.write(image.tobytes())
+        process.stdin.close()
+        return_code = process.wait()
+        error = process.stderr.read().decode("utf-8", errors="replace") if process.stderr else ""
+        if return_code:
+            raise RuntimeError(f"FFmpeg H.264 encoding failed: {error.strip()}")
+    except Exception:
+        if process.stdin and not process.stdin.closed:
+            process.stdin.close()
+        if process.poll() is None:
+            process.kill()
+        process.wait()
+        raise
+    return height, width
 
-    return rows, global_index
 
-def build_tabular_dataframe_for_file(
-    file_ep_dirs: List[str],
-    task_map: Dict[str, Dict[str, Any]],
-    global_episode_index_start: int,
-    global_index_start: int,
-) -> Tuple[pd.DataFrame, int, int]:
-    all_rows: List[Dict[str, Any]] = []
-    global_index = global_index_start
-    episode_index = global_episode_index_start
-
-    for ep_dir in file_ep_dirs:
-        task_index = get_episode_task_index(ep_dir, task_map)
-        rows, global_index = build_rows_from_one_episode(
-            ep_dir=ep_dir,
-            episode_index=episode_index,
-            task_index=task_index,
-            global_index_start=global_index,
-        )
-        all_rows.extend(rows)
-
-        print(
-            f"[tabular] {os.path.basename(ep_dir)} -> "
-            f"frames={len(rows)}, episode_index={episode_index}, task_index={task_index}"
-        )
-        episode_index += 1
-
-    df = pd.DataFrame(all_rows)
-    return df, episode_index, global_index
-
-# =========== episode meta ============
-def build_episodes_meta(df: pd.DataFrame, chunk_idx: int, file_idx: int) -> List[Dict[str, Any]]:
-    episodes = []
-    for episode_index, sub_df in df.groupby("episode_index", sort=True):
-        item = {
-            "episode_index": int(episode_index),
-            "chunk_index": int(chunk_idx),
-            "file_index": int(file_idx),
-            "start_index": int(sub_df["index"].min()),
-            "end_index": int(sub_df["index"].max()),
-            "length": int(len(sub_df)),
-            "task_index": int(sub_df["task_index"].iloc[0]),
-        }
-        episodes.append(item)
-    return episodes
-
-# ============ stats ===========
-def compute_vector_stats(arr: np.ndarray) -> Dict[str, Any]:
+def numeric_stats(array: np.ndarray) -> Dict[str, Any]:
+    array = np.asarray(array)
+    if array.ndim == 1:
+        array = array[:, None]
     return {
-        "mean": arr.mean(axis=0).tolist(),
-        "std": arr.std(axis=0).tolist(),
-        "min": arr.min(axis=0).tolist(),
-        "max": arr.max(axis=0).tolist(),
+        "min": np.min(array, axis=0).tolist(),
+        "max": np.max(array, axis=0).tolist(),
+        "mean": np.mean(array, axis=0).tolist(),
+        "std": np.std(array, axis=0).tolist(),
+        "count": [int(len(array))],
     }
 
-# =========== info.json ============
-def infer_first_camera_shape(ep_dirs: List[str], camera_name: str) -> List[int]:
-    for ep_dir in ep_dirs:
-        img_dir = os.path.join(ep_dir, "obs", camera_name)
-        if not os.path.isdir(img_dir):
-            continue
 
-        img_paths = sorted(glob.glob(os.path.join(img_dir, "*.jpg")))
-        if not img_paths:
-            img_paths = sorted(glob.glob(os.path.join(img_dir, "*.png")))
-        if not img_paths:
-            continue
+def image_stats(image_paths: List[str], max_samples: int = 100) -> Dict[str, Any]:
+    sample_indices = np.linspace(0, len(image_paths) - 1, min(max_samples, len(image_paths)), dtype=int)
+    pixels = []
+    for index in sample_indices:
+        image = cv2.imread(image_paths[int(index)], cv2.IMREAD_COLOR)
+        if image is None:
+            raise RuntimeError(f"Cannot read image for statistics: {image_paths[int(index)]}")
+        pixels.append(cv2.cvtColor(image, cv2.COLOR_BGR2RGB).reshape(-1, 3).astype(np.float64) / 255.0)
+    values = np.concatenate(pixels, axis=0)
+    reshape = lambda value: np.asarray(value).reshape(3, 1, 1).tolist()
+    return {
+        "min": reshape(values.min(axis=0)),
+        "max": reshape(values.max(axis=0)),
+        "mean": reshape(values.mean(axis=0)),
+        "std": reshape(values.std(axis=0)),
+        "count": [int(len(sample_indices))],
+    }
 
-        img = cv2.imread(img_paths[0])
-        if img is None:
-            continue
-        h, w = img.shape[:2]
-        return [int(h), int(w), 3]
 
-    return [720, 1280, 3]
+def feature_names(dimension: int) -> List[str]:
+    if dimension != 44:
+        return [f"value_{index}" for index in range(dimension)]
+    names: List[str] = []
+    for side in ("left", "right"):
+        names.extend(f"{side}_joint_{index}_position" for index in range(1, 8))
+        names.extend(f"{side}_joint_{index}_velocity" for index in range(1, 8))
+    names.extend(["left_gripper", "right_gripper"])
+    for side in ("left", "right"):
+        names.extend([
+            f"{side}_tcp_x", f"{side}_tcp_y", f"{side}_tcp_z",
+            f"{side}_tcp_qx", f"{side}_tcp_qy", f"{side}_tcp_qz", f"{side}_tcp_qw",
+        ])
+    return names
 
-def build_info_json(
-    camera_names: List[str],
-    total_episodes: int,
-    total_frames: int,
-    fps: int = 30,
-    state_dim: int = 44,
-    action_dim: int = 44,
-) -> Dict[str, Any]:
-    info = {
-        "codebase_version": "v0.3.0",
-        "robot_type": "yongsun",
-        "total_episodes": int(total_episodes),
-        "total_frames": int(total_frames),
-        "fps": int(fps),
-        "data_path": "data/chunk-{chunk_index:03d}/file-{file_index:03d}.parquet",
-        "features": {
-            "index": {"dtype": "int64", "shape": []},
-            "episode_index": {"dtype": "int64", "shape": []},
-            "frame_index": {"dtype": "int64", "shape": []},
-            "timestamp": {"dtype": "float64", "shape": []},
-            "observation.state": {"dtype": "float32", "shape": [state_dim]},
-            "action": {"dtype": "float32", "shape": [action_dim]},
-            "task_index": {"dtype": "int64", "shape": []},
+
+def video_feature(height: int, width: int, fps: int) -> Dict[str, Any]:
+    return {
+        "dtype": "video",
+        "shape": [height, width, 3],
+        "names": ["height", "width", "channels"],
+        "info": {
+            "video.height": height,
+            "video.width": width,
+            "video.codec": "h264",
+            "video.pix_fmt": "yuv420p",
+            "video.is_depth_map": False,
+            "video.fps": fps,
+            "video.channels": 3,
+            "has_audio": False,
         },
     }
 
-    for camera_name in camera_names:
-        shape = infer_first_camera_shape([], camera_name)  
-        info["features"][f"observation.images.{camera_name}"] = {
-            "dtype": "video",
-            "shape": shape,
-            "video_path": f"videos/{camera_name}/chunk-{{chunk_index:03d}}/file-{{file_index:03d}}.mp4",
-            "fps": int(fps),
-        }
 
-    return info
-
-
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--canonical_root", type=str, required=True, help="canonical dataset root")
-    parser.add_argument("--out_root", type=str, required=True, help="lerobot output root")
-    parser.add_argument("--recursive", action="store_true", help="recursively find episodes")
-    parser.add_argument("--fps", type=int, default=30, help="video fps")
-    parser.add_argument("--episodes_per_chunk", type=int, default=100, help="how many episodes go into one chunk")
-    parser.add_argument("--episodes_per_file", type=int, default=25, help="how many episodes go into one parquet/mp4 file")
-
-    args = parser.parse_args()
-
-    if args.episodes_per_chunk <= 0:
-        raise ValueError("episodes_per_chunk must > 0")
-    if args.episodes_per_file <= 0:
-        raise ValueError("episodes_per_file must > 0")
-    if args.episodes_per_file > args.episodes_per_chunk:
-        raise ValueError("episodes_per_file must <= episodes_per_chunk")
-    
-    canonical_root = os.path.abspath(args.canonical_root)
-    out_root = os.path.abspath(args.out_root)
-
-    os.makedirs(out_root, exist_ok=True)
-    os.makedirs(os.path.join(out_root, "data"), exist_ok=True)
-    os.makedirs(os.path.join(out_root, "meta"), exist_ok=True)
-    os.makedirs(os.path.join(out_root, "videos"), exist_ok=True)
-
-    # scan episodes
-    ep_dirs = scan_episode_dirs(canonical_root, recursive=args.recursive)
-    if not ep_dirs:
-        raise RuntimeError(f"No episode dirs found under: {canonical_root}")
-    
-    print(f"[scan] found episodes: {len(ep_dirs)}")
-
-    # collect task
-    task_records = collect_task_records(ep_dirs)
-    task_map = build_task_map(task_records)
-    save_tasks_jsonl(task_map, os.path.join(out_root, "meta", "tasks.jsonl"))
-    print(f"[task] found tasks: {len(task_map)}")
-
-    # find camera
-    camera_names = set()
-    for ep_dir in ep_dirs:
-        camera_names.update(discover_camera_names(ep_dir))
-    camera_names = sorted(camera_names)
-    print(f"[camera] discovered cameras: {camera_names}")
-
-    # split chunk, and then split file
-    chunk_ep_groups = chunk_list(ep_dirs, args.episodes_per_chunk)
-    print(
-        f"[chunk] total_chunks={len(chunk_ep_groups)}, "
-        f"episodes_per_chunk={args.episodes_per_chunk}, "
-        f"episodes_per_file={args.episodes_per_file}"
-    )
-
-    all_episode_meta: List[Dict[str, Any]] = []
-    all_state_arrays: List[np.ndarray] = []
-    all_action_arrays: List[np.ndarray] = []
-
-    global_episode_index = 0
-    global_index = 0
-    total_frames = 0
-
-    for chunk_idx, chunk_ep_dirs in enumerate(chunk_ep_groups):
-        print(f"\n[chunk] building chunk-{chunk_idx:03d}, episodes={len(chunk_ep_dirs)}")
-
-        file_ep_groups = chunk_list(chunk_ep_dirs, args.episodes_per_file)
-
-        for file_idx, file_ep_dirs in enumerate(file_ep_groups):
-            print(
-                f"[file] building chunk-{chunk_idx:03d}/file-{file_idx:03d}, "
-                f"episodes={len(file_ep_dirs)}"
-            )
-
-            # build dataframe for this file
-            df_file, global_episode_index, global_index = build_tabular_dataframe_for_file(
-                file_ep_dirs=file_ep_dirs,
-                task_map=task_map,
-                global_episode_index_start=global_episode_index,
-                global_index_start=global_index,
-            )
-
-            total_frames += len(df_file)
-
-            # write parquet
-            parquet_path = os.path.join(
-                out_root,
-                "data",
-                f"chunk-{chunk_idx:03d}",
-                f"file-{file_idx:03d}.parquet",
-            )
-            write_parquet(df_file, parquet_path)
-            print(f"[parquet] saved: {parquet_path}, shape={df_file.shape}")
-
-            # build videos for this file
-            if camera_names:
-                build_all_camera_videos_for_file(
-                    file_ep_dirs=file_ep_dirs,
-                    camera_names=camera_names,
-                    out_root=out_root,
-                    chunk_idx=chunk_idx,
-                    file_idx=file_idx,
-                    fps=args.fps,
-                )
-
-            # collect episode meta
-            file_episode_meta = build_episodes_meta(df_file, chunk_idx=chunk_idx, file_idx=file_idx)
-            all_episode_meta.extend(file_episode_meta)
-
-            # collect stats arrays
-            state_arr = np.stack(df_file["observation.state"].values).astype(np.float32)
-            action_arr = np.stack(df_file["action"].values).astype(np.float32)
-            all_state_arrays.append(state_arr)
-            all_action_arrays.append(action_arr)
-
-    # save global episodes.jsonl
-    write_jsonl(os.path.join(out_root, "meta", "episodes.jsonl"), all_episode_meta)
-    print(f"[episodes] saved meta, count={len(all_episode_meta)}")
-
-    # save global stats.json
-    state_all = np.vstack(all_state_arrays) if all_state_arrays else np.zeros((0, 44), dtype=np.float32)
-    action_all = np.vstack(all_action_arrays) if all_action_arrays else np.zeros((0, 44), dtype=np.float32)
-
-    stats = {
-        "observation.state": compute_vector_stats(state_all),
-        "action": compute_vector_stats(action_all),
+def build_info(
+    total_episodes: int,
+    total_frames: int,
+    total_tasks: int,
+    camera_shapes: Dict[str, Tuple[int, int]],
+    state_dim: int,
+    action_dim: int,
+    fps: int,
+    chunks_size: int,
+) -> Dict[str, Any]:
+    scalar_int = {"dtype": "int64", "shape": [1], "names": None}
+    features: Dict[str, Any] = {
+        "action": {"dtype": "float32", "shape": [action_dim], "names": feature_names(action_dim)},
+        "observation.state": {"dtype": "float32", "shape": [state_dim], "names": feature_names(state_dim)},
+        "timestamp": {"dtype": "float32", "shape": [1], "names": None},
+        "frame_index": dict(scalar_int),
+        "episode_index": dict(scalar_int),
+        "index": dict(scalar_int),
+        "task_index": dict(scalar_int),
     }
-    write_json(os.path.join(out_root, "meta", "stats.json"), stats)
-    print("[stats] saved")
+    for camera_name, (height, width) in camera_shapes.items():
+        features[f"observation.images.{camera_name}"] = video_feature(height, width, fps)
+    return {
+        "codebase_version": CODEBASE_VERSION,
+        "robot_type": "youngsun_dual_arm",
+        "total_episodes": total_episodes,
+        "total_frames": total_frames,
+        "total_tasks": total_tasks,
+        "total_videos": total_episodes * len(camera_shapes),
+        "total_chunks": (total_episodes + chunks_size - 1) // chunks_size,
+        "chunks_size": chunks_size,
+        "fps": fps,
+        "splits": {"train": f"0:{total_episodes}"},
+        "data_path": "data/chunk-{episode_chunk:03d}/episode_{episode_index:06d}.parquet",
+        "video_path": "videos/chunk-{episode_chunk:03d}/{video_key}/episode_{episode_index:06d}.mp4",
+        "features": features,
+    }
 
-    # save global info.json
-    info = build_info_json(
-        camera_names=camera_names,
-        total_episodes=len(all_episode_meta),
-        total_frames=total_frames,
-        fps=args.fps,
-        state_dim=44,
-        action_dim=44,
+
+def validate_output(out_root: str, episodes: List[Dict[str, Any]], info: Dict[str, Any]) -> None:
+    required_meta = ("info.json", "tasks.jsonl", "episodes.jsonl", "episodes_stats.jsonl")
+    for name in required_meta:
+        if not os.path.isfile(os.path.join(out_root, "meta", name)):
+            raise RuntimeError(f"Missing v2.1 metadata file: meta/{name}")
+    if info["codebase_version"] != CODEBASE_VERSION or info["total_episodes"] != len(episodes):
+        raise RuntimeError("Invalid v2.1 info.json totals/version")
+    expected_global_index = 0
+    for episode in episodes:
+        episode_index = episode["episode_index"]
+        chunk = episode_index // info["chunks_size"]
+        parquet = os.path.join(out_root, "data", f"chunk-{chunk:03d}", f"episode_{episode_index:06d}.parquet")
+        frame = pd.read_parquet(parquet)
+        length = episode["length"]
+        required_columns = {"action", "observation.state", "timestamp", "frame_index", "episode_index", "index", "task_index"}
+        if set(frame.columns) != required_columns or len(frame) != length:
+            raise RuntimeError(f"Invalid v2.1 Parquet schema/length: {parquet}")
+        expected_time = np.arange(length, dtype=np.float32) / info["fps"]
+        if not np.allclose(frame["timestamp"].to_numpy(), expected_time, atol=1e-5):
+            raise RuntimeError(f"Timestamp synchronization failed: {parquet}")
+        if frame["index"].tolist() != list(range(expected_global_index, expected_global_index + length)):
+            raise RuntimeError(f"Global indices are not contiguous: {parquet}")
+        expected_global_index += length
+        for feature in (key for key, value in info["features"].items() if value["dtype"] == "video"):
+            video = os.path.join(out_root, "videos", f"chunk-{chunk:03d}", feature, f"episode_{episode_index:06d}.mp4")
+            if not os.path.isfile(video) or os.path.getsize(video) == 0:
+                raise RuntimeError(f"Missing video: {video}")
+    print("[check] LeRobot v2.1 structure, schemas, indices and timestamps: OK")
+
+
+def export(
+    canonical_root: str,
+    out_root: str,
+    recursive: bool,
+    fps: int,
+    chunks_size: int,
+    camera_names: List[str],
+) -> None:
+    if fps <= 0 or chunks_size <= 0:
+        raise ValueError("fps and chunks_size must be positive")
+    ep_dirs = scan_episode_dirs(canonical_root, recursive)
+    if not ep_dirs:
+        raise RuntimeError(f"No Canonical episodes found under {canonical_root}")
+    os.makedirs(os.path.join(out_root, "data"), exist_ok=True)
+    os.makedirs(os.path.join(out_root, "videos"), exist_ok=True)
+    os.makedirs(os.path.join(out_root, "meta"), exist_ok=True)
+
+    task_map = build_task_map(ep_dirs)
+    write_jsonl(
+        os.path.join(out_root, "meta", "tasks.jsonl"),
+        [{"task_index": task_index, "task": task} for task, task_index in sorted(task_map.items(), key=lambda item: item[1])],
     )
-    write_json(os.path.join(out_root, "meta", "info.json"), info)
-    print("[info] saved")
+    camera_names = list(dict.fromkeys(camera_names))
+    if not camera_names:
+        raise ValueError("At least one camera must be selected")
+    episodes_meta: List[Dict[str, Any]] = []
+    episodes_stats: List[Dict[str, Any]] = []
+    camera_shapes: Dict[str, Tuple[int, int]] = {}
+    state_dim = action_dim = -1
+    global_index = 0
 
-    print("\nDone.")
+    for episode_index, ep_dir in enumerate(ep_dirs):
+        _, state, action = load_episode_arrays(ep_dir)
+        if state_dim < 0:
+            state_dim, action_dim = state.shape[1], action.shape[1]
+        if state.shape[1] != state_dim or action.shape[1] != action_dim:
+            raise ValueError(f"{ep_dir}: inconsistent state/action dimensions")
+        length = len(state)
+        images = validate_episode_images(ep_dir, camera_names, length)
+        task = read_task(ep_dir)
+        task_index = task_map[task]
+        frame_index = np.arange(length, dtype=np.int64)
+        timestamp = frame_index.astype(np.float32) / np.float32(fps)
+        dataframe = pd.DataFrame({
+            "action": [row.tolist() for row in action],
+            "observation.state": [row.tolist() for row in state],
+            "timestamp": timestamp,
+            "frame_index": frame_index,
+            "episode_index": np.full(length, episode_index, dtype=np.int64),
+            "index": np.arange(global_index, global_index + length, dtype=np.int64),
+            "task_index": np.full(length, task_index, dtype=np.int64),
+        })
+        chunk = episode_index // chunks_size
+        parquet_path = os.path.join(out_root, "data", f"chunk-{chunk:03d}", f"episode_{episode_index:06d}.parquet")
+        write_parquet(dataframe, parquet_path)
+
+        stats = {
+            "action": numeric_stats(action),
+            "observation.state": numeric_stats(state),
+            "timestamp": numeric_stats(timestamp),
+            "frame_index": numeric_stats(frame_index),
+            "episode_index": numeric_stats(np.full(length, episode_index, dtype=np.int64)),
+            "index": numeric_stats(np.arange(global_index, global_index + length, dtype=np.int64)),
+            "task_index": numeric_stats(np.full(length, task_index, dtype=np.int64)),
+        }
+        for camera_name, image_paths in images.items():
+            feature = f"observation.images.{camera_name}"
+            video_path = os.path.join(out_root, "videos", f"chunk-{chunk:03d}", feature, f"episode_{episode_index:06d}.mp4")
+            shape = build_h264_video(image_paths, video_path, fps)
+            if camera_name in camera_shapes and camera_shapes[camera_name] != shape:
+                raise ValueError(f"{ep_dir}: camera {camera_name} resolution changed")
+            camera_shapes[camera_name] = shape
+            stats[feature] = image_stats(image_paths)
+
+        episodes_meta.append({"episode_index": episode_index, "tasks": [task], "length": length})
+        episodes_stats.append({"episode_index": episode_index, "stats": stats})
+        global_index += length
+        print(f"[episode] {episode_index:06d}: frames={length}, task_index={task_index}, source={ep_dir}")
+
+    write_jsonl(os.path.join(out_root, "meta", "episodes.jsonl"), episodes_meta)
+    write_jsonl(os.path.join(out_root, "meta", "episodes_stats.jsonl"), episodes_stats)
+    info = build_info(len(ep_dirs), global_index, len(task_map), camera_shapes, state_dim, action_dim, fps, chunks_size)
+    write_json(os.path.join(out_root, "meta", "info.json"), info)
+    validate_output(out_root, episodes_meta, info)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Export Canonical data as LeRobot v2.1")
+    parser.add_argument("--canonical_root", required=True)
+    parser.add_argument("--out_root", required=True)
+    parser.add_argument("--recursive", action="store_true")
+    parser.add_argument("--fps", type=int, default=30)
+    parser.add_argument("--chunks_size", type=int, default=DEFAULT_CHUNKS_SIZE)
+    parser.add_argument("--cameras", nargs="+", default=["top"], help="camera names to export (default: top)")
+    args = parser.parse_args()
+    export(
+        os.path.abspath(args.canonical_root),
+        os.path.abspath(args.out_root),
+        args.recursive,
+        args.fps,
+        args.chunks_size,
+        args.cameras,
+    )
+
 
 if __name__ == "__main__":
     main()
-
-'''
-# --------- usage -----------
-python -m robdata_recorder.nodes.export_canonical_to_lerobot \
-  --canonical_root /home/luzz/xiaomi-robotics-0/robdata_recorder_ws_3.0/src/data_canonical \
-  --out_root /home/luzz/xiaomi-robotics-0/robdata_recorder_ws_3.0/src/data_lerobot \
-  --recursive \
-  --fps 30 \
-  --episodes_per_chunk 5 \
-  --episodes_per_file 1
-'''

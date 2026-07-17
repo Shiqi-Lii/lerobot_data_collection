@@ -1,4 +1,4 @@
-本版本用于完成机器人多模态原始数据的采集、canonical 数据构建，以及 LeRobot v3 风格数据集导出。
+本版本用于完成机器人多模态原始数据的采集、canonical 数据构建，以及 LeRobot v2.1 数据集导出。
 该版本分3个阶段：
 1. 原始数据采集 (recorder_node.py, episode_marker.py)
 2. 原始数据导出为 canonical 格式 (export_raw_to_canonical.py)
@@ -125,7 +125,6 @@ data_canonical/
         ├── timestamps.npy
         ├── state.npy
         ├── action_abs.npy
-        ├── action_delta.npy
         ├── meta.json
         ├── alignment_stats.json
         ├── instruction.txt
@@ -144,10 +143,11 @@ data_canonical/
 4. canonical 导出为 LeRobot
 
 4.1 功能
-把多个 canonical episode 转换为 LeRobot v3 风格数据集
+把多个 canonical episode 严格转换为 LeRobot v2.1 数据集
 - 自动任务映射
-- 多相机视频构建
-- parquet 聚合
+- 每个 episode 独立 Parquet 和多相机 H.264 视频
+- episode 内时间戳固定为 frame_index / fps
+- 导出后自动检查目录、字段、帧数、索引和时间戳
 
 4.2 使用方法
 ---------------------
@@ -156,31 +156,28 @@ python -m robdata_recorder.nodes.export_canonical_to_lerobot \
   --out_root /home/luzz/xiaomi-robotics-0/robdata_recorder_ws_3.0/src/data_lerobot \
   --recursive \
   --fps 30 \
-  --episodes_per_chunk 5 \
-  --episodes_per_file 1
+  --chunks_size 1000
 ----------------------
 
-4.3 lerobot v3 数据目录结构
+4.3 LeRobot v2.1 数据目录结构
 data_lerobot/
 ├── data/
 │   └── chunk-000/
-│       ├── file-000.parquet
-│       ├── file-001.parquet
+│       ├── episode_000000.parquet
+│       ├── episode_000001.parquet
 │       └── ...
 ├── videos/
-│   ├── top/
-│   │   └── chunk-000/
-│   │       ├── file-000.mp4
-│   │       ├── file-001.mp4
-│   │       └── ...
-│   ├── waist/
-│   │   └── chunk-000/
-│   │       ├── file-000.mp4
-│   │       └── ...
+│   └── chunk-000/
+│       ├── observation.images.top/
+│       │   ├── episode_000000.mp4
+│       │   └── ...
+│       └── observation.images.waist/
+│           ├── episode_000000.mp4
+│           └── ...
 └── meta/
     ├── tasks.jsonl
     ├── episodes.jsonl
-    ├── stats.json
+    ├── episodes_stats.jsonl
     └── info.json
 
 5. 整体使用流程
@@ -201,4 +198,3 @@ Step 4. 导出 canonical
 
 Step 5. 导出 LeRobot
 运行 export_canonical_to_lerobot.py
-
