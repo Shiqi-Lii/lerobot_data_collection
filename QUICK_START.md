@@ -7,6 +7,7 @@
 ```bash
 cd /home/f/VLA/lerobot_data_collection
 source /opt/ros/humble/setup.bash
+source /home/f/ysrobot_ws2/common/install/setup.bash
 colcon build --packages-select robdata_recorder
 source install/setup.bash
 ```
@@ -18,6 +19,11 @@ cd /home/f/VLA/lerobot_data_collection
 source install/setup.bash
 ```
 
+启动相机
+```bash
+ros2 run v4l2_camera v4l2_camera_node --ros-args   -p video_device:=/dev/video6   -p pixel_format:=YUYV   -p image_size:="[640,480]"   -p output_encoding:=yuv422_yuy2   -r image_raw:=/top/image_raw
+
+```
 ## 2. 启动遥操作与采集
 
 终端1：
@@ -126,6 +132,7 @@ ros2 topic pub --once /robot/api/io/cmd interfaces/msg/Modbus \
 cd /home/f/VLA/lerobot_data_collection
 rm -rf build install log
 source /opt/ros/humble/setup.bash
+source /home/f/ysrobot_ws2/common/install/setup.bash
 colcon build --packages-select robdata_recorder
 source install/setup.bash
 ```

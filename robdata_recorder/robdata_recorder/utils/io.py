@@ -4,8 +4,6 @@ import json
 import os
 from typing import Any, Dict, Iterable, List
 
-import pandas as pd
-
 
 def load_json(path: str) -> Dict[str, Any]:
     with open(path, "r", encoding="utf-8") as f:
@@ -31,8 +29,9 @@ def load_jsonl(path: str) -> list[Dict[str, Any]]:
 def write_jsonl(path: str, rows: List[Dict[str, Any]]) -> None:
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8") as f:
-        for item in rows:
-            f.write(json.dumps(item, ensure_ascii=False) + "\n")
+        # Separate JSON records with newlines without adding a trailing newline
+        # after the final record.
+        f.write("\n".join(json.dumps(item, ensure_ascii=False) for item in rows))
 
 def append_jsonl(path: str, rows: Iterable[Dict[str, Any]]) -> None:
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -41,7 +40,6 @@ def append_jsonl(path: str, rows: Iterable[Dict[str, Any]]) -> None:
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
             # f.write("\n")
 
-def write_parquet(df: pd.DataFrame, path: str) -> None:
+def write_parquet(df: Any, path: str) -> None:
     os.makedirs(os.path.dirname(path), exist_ok=True)
     df.to_parquet(path, index=False)
-

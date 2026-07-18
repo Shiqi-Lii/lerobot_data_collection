@@ -11,7 +11,7 @@ cameras:
     msg_type: sensor_msgs/msg/Image
     fps_expected: 30
     resolution: [640, 480]
-    encoding: rgb8
+    encoding: yuv422_yuy2
     # intrinsics:
     #   fx: 500.0
     #   fy: 500.0
@@ -33,7 +33,7 @@ cameras:
   #   resolution: [640, 480]
   #   encoding: rgb8
   #   storage:
-  #     format: frames
+  #     format: frames 
   #     image_ext: jpg
     
   # - name: wrist_left

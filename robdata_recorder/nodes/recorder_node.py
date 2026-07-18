@@ -6,7 +6,7 @@ import time
 from typing import Dict, Any, Optional, List
 
 import cv2
-from cv_bridge import CvBridge  # # cv_bridge：把 ROS Image 消息转换成 OpenCV
+import numpy as np
 
 import rclpy
 from rclpy.node import Node
@@ -23,18 +23,35 @@ from robdata_recorder.utils.config import SpecBundle, is_empty_topic
 from robdata_recorder.utils.io import write_json, append_jsonl
 
 
+def resolve_cfg_dir() -> str:
+    env_cfg = os.getenv("RECORDER_CFG_DIR")
+    candidates: List[str] = []
+    if env_cfg and env_cfg.strip():
+        candidates.append(os.path.abspath(os.path.expanduser(env_cfg.strip())))
+    candidates.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "configs")))
+    try:
+        from ament_index_python.packages import get_package_share_directory
+
+        candidates.append(os.path.join(get_package_share_directory("robdata_recorder"), "configs"))
+    except Exception:
+        pass
+    candidates.append(os.path.abspath(os.path.join(os.getcwd(), "robdata_recorder", "configs")))
+    for cfg_dir in candidates:
+        if os.path.isfile(os.path.join(cfg_dir, "camera_spec.yaml")):
+            return cfg_dir
+    raise FileNotFoundError("Cannot locate config directory. Tried: " + ", ".join(candidates))
+
+
 class Recorder(Node):
     def __init__(self):
         super().__init__("robdata_recorder")
 
-        cfg_dir = os.getenv("RECORDER_CFG_DIR", os.path.join(os.path.dirname(__file__), "..", "configs"))
-        self.spec = SpecBundle.from_dir(os.path.abspath(cfg_dir))
+        cfg_dir = resolve_cfg_dir()
+        self.spec = SpecBundle.from_dir(cfg_dir)
 
         self.raw_root = self.spec.storage.get("raw_storage", {}).get("root_dir", "data_raw")
         self.raw_root = os.path.abspath(self.raw_root)
         os.makedirs(self.raw_root, exist_ok=True)
-
-        self.bridge = CvBridge()
 
         # episode 状态（是否录制中、当前ep id、目录等）
         self.ep_active = False
@@ -453,11 +470,51 @@ class Recorder(Node):
         return left_val, right_val
     
     # 处理图像信息
+    @staticmethod
+    def image_msg_to_bgr(msg: Image) -> np.ndarray:
+        """Convert common 8-bit ROS Image encodings without cv_bridge."""
+        encoding = msg.encoding.lower()
+        channels_by_encoding = {
+            "mono8": 1,
+            "rgb8": 3,
+            "bgr8": 3,
+            "rgba8": 4,
+            "bgra8": 4,
+            "yuv422_yuy2": 2,
+            "yuyv": 2,
+            "yuy2": 2,
+        }
+        if encoding not in channels_by_encoding:
+            raise ValueError(f"unsupported image encoding: {msg.encoding}")
+
+        channels = channels_by_encoding[encoding]
+        row_bytes = int(msg.width) * channels
+        if int(msg.step) < row_bytes:
+            raise ValueError(f"invalid image step={msg.step}, expected at least {row_bytes}")
+        expected_bytes = int(msg.height) * int(msg.step)
+        data = np.frombuffer(msg.data, dtype=np.uint8)
+        if data.size < expected_bytes:
+            raise ValueError(f"image data too short: {data.size} < {expected_bytes}")
+
+        rows = data[:expected_bytes].reshape(int(msg.height), int(msg.step))
+        image = rows[:, :row_bytes].reshape(int(msg.height), int(msg.width), channels)
+        if encoding == "rgb8":
+            return cv2.cvtColor(image, cv2.COLOR_RGB2BGR)
+        if encoding == "rgba8":
+            return cv2.cvtColor(image, cv2.COLOR_RGBA2BGR)
+        if encoding == "bgra8":
+            return cv2.cvtColor(image, cv2.COLOR_BGRA2BGR)
+        if encoding == "mono8":
+            return cv2.cvtColor(image, cv2.COLOR_GRAY2BGR)
+        if encoding in {"yuv422_yuy2", "yuyv", "yuy2"}:
+            return cv2.cvtColor(image, cv2.COLOR_YUV2BGR_YUY2)
+        return image.copy()
+
     def on_image(self, msg: Image, camera_name: str) -> None:
         if not self.ep_active:
             return
         try:
-            cv_img = self.bridge.imgmsg_to_cv2(msg, desired_encoding="bgr8")
+            cv_img = self.image_msg_to_bgr(msg)
             frame_idx = self.image_frame_counters[camera_name]
             file_name = f"{frame_idx:06d}.jpg"
             file_path = os.path.join(self.ep_dir, "images", camera_name, file_name)

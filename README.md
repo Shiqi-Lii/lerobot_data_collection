@@ -90,6 +90,7 @@ recorder_node ──► data_raw/ep_xxxxxx
 ```bash
 cd /home/f/VLA/lerobot_data_collection
 source /opt/ros/humble/setup.bash
+source /home/f/ysrobot_ws2/common/install/setup.bash
 rosdep install --from-paths robdata_recorder --ignore-src -r -y
 ```
 
