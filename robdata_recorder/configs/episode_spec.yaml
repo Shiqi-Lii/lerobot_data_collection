@@ -9,8 +9,8 @@ task:
   task_topic: /task_event
 
   task_table:
-    pack_battery_in_blue_cylinder:
-      instruction: "Open the blue cylindrical package, put the battery inside, and close the package."
+    pick_bottle:
+      instruction: "Pick up the bottle and place it in the blue box."
 
 start_homing:
   enabled: false

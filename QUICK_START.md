@@ -92,7 +92,7 @@ python3 -m robdata_recorder.nodes.export_canonical_to_lerobot \
   --recursive \
   --fps 30 \
   --chunks_size 1000 \
-  --cameras top
+  --cameras top wrist_left
 ```
 
 ## 6. 常用检查

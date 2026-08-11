@@ -1,6 +1,7 @@
 version: 0.3.0
 timebase_hz: 30
 
+# order: [top, wrist_left]
 order: [top]
 
 cameras:
@@ -34,6 +35,17 @@ cameras:
   #   encoding: rgb8
   #   storage:
   #     format: frames 
+  #     image_ext: jpg
+
+  # - name: wrist_left
+  #   role: wrist_view
+  #   topic: /wrist_left/image_raw
+  #   msg_type: sensor_msgs/msg/Image
+  #   fps_expected: 30
+  #   resolution: [640, 480]
+  #   encoding: yuv422_yuy2
+  #   storage:
+  #     format: frames
   #     image_ext: jpg
     
   # - name: wrist_left
