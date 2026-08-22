@@ -25,7 +25,7 @@ recorder_node ──► data_raw/ep_xxxxxx
 
 主要节点：
 
-- `recorder_node`：订阅机器人、夹爪和相机话题，按 episode 保存 Raw 数据。
+- `recorder_node`：订阅机器人和相机话题，并通过 YSRobot SDK 读取夹爪 Modbus 寄存器，按 episode 保存 Raw 数据。
 - `episode_marker`：选择任务并通过键盘控制开始、成功结束、失败结束和丢弃。
 - `trajectory_arbiter`：可选的回位/遥操作轨迹仲裁节点；当前配置已停用。
 - `export_raw_to_canonical`：按30 Hz时间轴对齐各路异步数据。
@@ -34,7 +34,18 @@ recorder_node ──► data_raw/ep_xxxxxx
 
 ## 当前数据定义
 
-`observation.state` 和 `action` 均为44维。`action`来自 `action_abs.npy`，不包含 `action_delta`。
+Canonical 中 `state.npy` 和 `action_abs.npy` 均为44维。导出到 LeRobot v2.1 时只保留双臂关节位置和夹爪，最终 `observation.state` 和 `action` 均为16维。`action` 来自下一帧 state，不包含 `action_delta`。
+
+LeRobot 最终维度：
+
+| 维度 | 内容 |
+| --- | --- |
+| 0–6 | 左臂7个关节位置 |
+| 7 | 左夹爪PLC原始值 |
+| 8–14 | 右臂7个关节位置 |
+| 15 | 右夹爪PLC原始值 |
+
+Canonical 44维中间表示：
 
 | 维度 | 内容 |
 | --- | --- |
@@ -55,16 +66,15 @@ recorder_node ──► data_raw/ep_xxxxxx
 | 机器人关节状态 | `/joint_states` |
 | 左臂TCP | `/planner/left_tcp_pose` |
 | 右臂TCP | `/planner/right_tcp_pose` |
-| 夹爪状态 | `/robot/api/io/state` |
-| 夹爪命令 | `/robot/api/io/cmd` |
+| 夹爪状态/命令记录 | YSRobot SDK `read_modbus`，寄存器 `9661/9662` |
 | 顶部相机 | `/top/image_raw` |
 | episode事件 | `/episode_event` |
 | 任务事件 | `/task_event` |
 
-夹爪PLC地址：
+夹爪PLC寄存器：
 
-- `an_out_d9746`：左夹爪
-- `an_out_d9747`：右夹爪
+- `9661`：左夹爪
+- `9662`：右夹爪
 
 所有话题、关节顺序、相机和存储配置以 [`robdata_recorder/configs`](robdata_recorder/configs) 中的YAML文件为准。
 
@@ -74,7 +84,6 @@ recorder_node ──► data_raw/ep_xxxxxx
 - ROS 2 Humble
 - Python 3.10
 - FFmpeg，且包含 `libx264`
-- 项目使用的 `interfaces/msg/Modbus`
 - Python包：NumPy、PyYAML、OpenCV、pandas、PyArrow
 
 本机遥操作入口为：

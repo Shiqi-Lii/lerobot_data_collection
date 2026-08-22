@@ -3,12 +3,12 @@
 ## 1. 编译
 
 修改程序或配置后执行：
-
+其中 PYTHONNOUSERSITE=1 它让编译避开用户目录里不兼容的 Python 包
 ```bash
 cd /home/f/VLA/lerobot_data_collection
 source /opt/ros/humble/setup.bash
-source /home/f/ysrobot_ws2/common/install/setup.bash
-colcon build --packages-select robdata_recorder
+# source /home/f/ysrobot_ws2/common/install/setup.bash
+PYTHONNOUSERSITE=1 colcon build --packages-select robdata_recorder
 source install/setup.bash
 ```
 
@@ -103,24 +103,10 @@ python3 -m robdata_recorder.nodes.export_canonical_to_lerobot \
 ros2 topic list -t
 ros2 topic hz /joint_states
 ros2 topic hz /top/image_raw
-ros2 topic echo /robot/api/io/state
 ```
 
-测试左夹爪打开：
-
-```bash
-source /home/f/ysrobot_ws2/common/install/setup.bash
-ros2 topic pub --once /robot/api/io/cmd interfaces/msg/Modbus \
-  "{header: {stamp: {sec: 0, nanosec: 0}, frame_id: ''}, in_out: ['an_out_d9746'], values: [1]}"
-```
-
-测试右夹爪关闭：
-
-```bash
-source /home/f/ysrobot_ws2/common/install/setup.bash
-ros2 topic pub --once /robot/api/io/cmd interfaces/msg/Modbus \
-  "{header: {stamp: {sec: 0, nanosec: 0}, frame_id: ''}, in_out: ['an_out_d9747'], values: [2]}"
-```
+夹爪不再通过 ROS2 `/robot/api/io/state` 或 `/robot/api/io/cmd` 记录。
+`recorder_node` 会通过 YSRobot SDK `read_modbus` 读取寄存器 `9661/9662`。
 
 夹爪数值：`1=打开`，`2=关闭`。
 
@@ -132,7 +118,7 @@ ros2 topic pub --once /robot/api/io/cmd interfaces/msg/Modbus \
 cd /home/f/VLA/lerobot_data_collection
 rm -rf build install log
 source /opt/ros/humble/setup.bash
-source /home/f/ysrobot_ws2/common/install/setup.bash
-colcon build --packages-select robdata_recorder
+# source /home/f/ysrobot_ws2/common/install/setup.bash
+PYTHONNOUSERSITE=1 colcon build --packages-select robdata_recorder
 source install/setup.bash
 ```

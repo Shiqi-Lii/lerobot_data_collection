@@ -43,15 +43,34 @@ action_source:
   
 
   gripper_cmd_abs:
-    enabled: true
-    # 记录 PLC 夹爪指令：an_out_d9746=左，an_out_d9747=右。
-    # 该流会写入 gripper_cmd.jsonl；当前 canonical action 仍由 next_state 构造。
-    topic: /robot/api/io/cmd
-    msg_type: interfaces/msg/Modbus
-    source_type: shared_key_value_stream
-    mapping:
-      left_key: an_out_d9746
-      right_key: an_out_d9747
+    enabled: false
+    # CMD streams are disabled for current state-only collection.
+    # Keep the old settings below for future recovery.
+    # 三种记录方式都支持：
+    # 1) source_type: teleop_gripper_status -> 订阅 /io_teleop/target_gripper_status 记录遥控命令
+    # 2) source_type: ysrobot_modbus  -> gripper_cmd 跟随 read_modbus 读到的已执行状态
+    # 3) source_type: shared_key_value_stream + topic/msg_type/mapping -> 旧 ROS2 cmd topic
+    #
+    # 当前遥控节点 /io_teleop/target_gripper_status 的 JointState.position 顺序是 right, left；
+    # position == 0 映射为 Modbus open=1，其它值映射为 closed=2。
+    source_type: teleop_gripper_status
+    topic: /io_teleop/target_gripper_status
+    msg_type: sensor_msgs/msg/JointState
+    position_order: [right, left]
+    teleop_open_value: 0.0
+    #
+    # read_modbus 示例：
+    # source_type: ysrobot_modbus
+    # left_modbus_address: 9661
+    # right_modbus_address: 9662
+    #
+    # 旧 ROS2 topic 示例：
+    # source_type: shared_key_value_stream
+    # topic: /robot/api/io/cmd
+    # msg_type: interfaces/msg/Modbus
+    # mapping:
+    #   left_key: an_out_d9746
+    #   right_key: an_out_d9747
     value_map:
       open: "1"
       closed: "2"

@@ -21,6 +21,30 @@ except ModuleNotFoundError:
 
 CODEBASE_VERSION = "v2.1"
 DEFAULT_CHUNKS_SIZE = 1000
+LEROBOT_16_INDICES = (
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    28,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    29,
+)
+LEROBOT_16_FEATURE_NAMES = [
+    *(f"left_joint_{index}_position" for index in range(1, 8)),
+    "left_gripper",
+    *(f"right_joint_{index}_position" for index in range(1, 8)),
+    "right_gripper",
+]
 
 
 def scan_episode_dirs(canonical_root: str, recursive: bool = False) -> List[str]:
@@ -83,7 +107,21 @@ def load_episode_arrays(ep_dir: str) -> Tuple[np.ndarray, np.ndarray, np.ndarray
         )
     if not np.isfinite(state).all() or not np.isfinite(action).all():
         raise ValueError(f"{ep_dir}: state/action contains NaN or Inf")
+    state = project_to_lerobot_16(state, ep_dir, "state")
+    action = project_to_lerobot_16(action, ep_dir, "action")
     return timestamps, state, action
+
+
+def project_to_lerobot_16(array: np.ndarray, ep_dir: str, name: str) -> np.ndarray:
+    if array.shape[1] == len(LEROBOT_16_INDICES):
+        return array
+    required_dim = max(LEROBOT_16_INDICES) + 1
+    if array.shape[1] < required_dim:
+        raise ValueError(
+            f"{ep_dir}: cannot export {name} as 16D arm+gripper vector; "
+            f"expected at least {required_dim} dims or already 16 dims, got {array.shape[1]}"
+        )
+    return array[:, LEROBOT_16_INDICES].astype(np.float32, copy=False)
 
 
 def validate_episode_images(ep_dir: str, camera_names: List[str], frame_count: int) -> Dict[str, List[str]]:
@@ -175,6 +213,8 @@ def image_stats(image_paths: List[str], max_samples: int = 100) -> Dict[str, Any
 
 
 def feature_names(dimension: int) -> List[str]:
+    if dimension == len(LEROBOT_16_FEATURE_NAMES):
+        return list(LEROBOT_16_FEATURE_NAMES)
     if dimension != 44:
         return [f"value_{index}" for index in range(dimension)]
     names: List[str] = []

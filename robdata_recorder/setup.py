@@ -32,13 +32,14 @@ setup(
     maintainer = 'luze',
     maintainer_email = 'TODO@example.com',
     description = 'Robot data recorder for raw collection and LeRobot export.',
-    licence = 'TODO',
+    license = 'TODO',
     # tests_require = ['pytest'],
     entry_points={
         'console_scripts': [
         'episode_marker = nodes.episode_marker:main',
         'trajectory_arbiter = nodes.trajectory_arbiter:main',
         'recorder_node = nodes.recorder_node:main',
+        'export_raw_to_canonical = nodes.export_raw_to_canonical:main',
         'export_lerobot = nodes.export_canonical_to_lerobot:main',
         'qc_report = nodes.qc_report:main',
         ],  

@@ -2,7 +2,9 @@
 
 import os
 import shutil
+import sys
 import time
+from pathlib import Path
 from typing import Dict, Any, Optional, List
 
 import cv2
@@ -15,12 +17,14 @@ from std_msgs.msg import String
 from std_msgs.msg import UInt8
 from sensor_msgs.msg import Image, JointState
 from geometry_msgs.msg import PoseStamped
-from trajectory_msgs.msg import JointTrajectory
-from diagnostic_msgs.msg import KeyValue
-from interfaces.msg import Modbus
 
 from robdata_recorder.utils.config import SpecBundle, is_empty_topic
 from robdata_recorder.utils.io import write_json, append_jsonl
+
+try:
+    from interfaces.msg import Modbus
+except ImportError:
+    Modbus = None
 
 
 def resolve_cfg_dir() -> str:
@@ -75,6 +79,9 @@ class Recorder(Node):
         self.latest_gripper_state_right_raw: Optional[str] = None 
         self.latest_gripper_cmd_left_raw: Optional[str] = None
         self.latest_gripper_cmd_right_raw: Optional[str] = None
+        self.gripper_robot = None
+        self.gripper_modbus_timer = None
+        self.gripper_modbus_warned = False
 
         self.subsriptions = []
 
@@ -99,7 +106,10 @@ class Recorder(Node):
         
         self.setup_camera_subscriptions()
         self.setup_state_subscriptions()
-        self.setup_action_subscriptions()
+        # CMD streams are no longer recorded. Keep this subscription logic available
+        # for future recovery, but do not enable it during state-only collection.
+        # self.setup_action_subscriptions()
+        self.setup_gripper_modbus_reader()
         
         self.get_logger().info(f"Recorder started. cfg_dir={cfg_dir}, raw_root={self.raw_root}")
         self.get_logger().info(f"Resume episode id from existing raw_root, current max ep_id={self.ep_id}")
@@ -107,6 +117,15 @@ class Recorder(Node):
             f"Task loaded: task_id={self.current_task_id}, instruction={self.current_instruction}"
         )
         # self.get_logger().info("Minimal mode: only listens episode_event; streams are placeholders.")
+
+    def destroy_node(self) -> bool:
+        if self.gripper_robot is not None:
+            try:
+                self.gripper_robot.disconnect()
+            except Exception as e:
+                self.get_logger().warn(f"[gripper_modbus] disconnect failed: {e}")
+            self.gripper_robot = None
+        return super().destroy_node()
     
     # 扫描 raw_root 下已有的 ep_* 目录，返回当前最大的 ep_id
     def get_last_ep_id(self) -> int:
@@ -184,9 +203,28 @@ class Recorder(Node):
 
         gripper_cfg = self.spec.state.get("gripper_state", {})
         if gripper_cfg.get("enabled", False):
+            if self.gripper_uses_sdk_modbus(gripper_cfg):
+                self.get_logger().info("[state] gripper_state uses YSRobot SDK read_modbus")
+                return
             topic = gripper_cfg.get("topic", "")
             msg_type = gripper_cfg.get("msg_type", "")
-            if (not is_empty_topic(topic)) and (msg_type == "interfaces/msg/Modbus"):
+            if (
+                self.gripper_uses_teleop_joint_state(gripper_cfg)
+                and (not is_empty_topic(topic))
+                and msg_type == "sensor_msgs/msg/JointState"
+            ):
+                sub = self.create_subscription(
+                    JointState,
+                    topic,
+                    self.on_gripper_state_teleop_joint_state,
+                    50,
+                )
+                self.subsriptions.append(sub)
+                self.get_logger().info(f"[state] subscribed gripper_state teleop JointState <- {topic}")
+            elif (not is_empty_topic(topic)) and (msg_type == "interfaces/msg/Modbus"):
+                if Modbus is None:
+                    self.get_logger().error("[state] cannot subscribe gripper_state: interfaces.msg.Modbus is not available")
+                    return
                 sub = self.create_subscription(
                     Modbus,
                     topic,
@@ -204,43 +242,12 @@ class Recorder(Node):
                 )
                 self.subsriptions.append(sub)
                 self.get_logger().info(f"[state] subscribed gripper_state(UInt8) <- {topic}")
+            else:
+                self.get_logger().warn(
+                    f"[state] skip gripper_state: unsupported source_type={gripper_cfg.get('source_type')} "
+                    f"topic={topic} msg_type={msg_type}"
+                )
 
-    # 订阅动作
-    # def setup_action_subscriptions(self) -> None:
-    #     action_src = self.spec.action.get("action_source", {})
-    #     joint_trajectory_cfg = action_src.get("joint_trajectory_cmd", {}) 
-    #     for side in ["left", "right"]:
-    #         side_cfg = joint_trajectory_cfg.get(side, {})
-    #         topic = side_cfg.get("topic", "")
-    #         msg_type = side_cfg.get("msg_type", "")
-    #         if is_empty_topic(topic):
-    #             self.get_logger().warn(f"[action] skip joint_trajectory {side}: empty topic")  # 警告
-    #             continue
-    #         if msg_type != "trajectory_msgs/msg/JointTrajectory":  
-    #             self.get_logger().warn(f"[action] skip joint_trajectory {side}: unsupported msg_type={msg_type}")  # 警告
-    #             continue
-    #         sub = self.create_subscription(  
-    #             JointTrajectory,  
-    #             topic,  
-    #             lambda msg, s=side: self.on_action_cmd(msg, s),  
-    #             20,  
-    #         )
-    #         self.subsriptions.append(sub)  
-    #         self.get_logger().info(f"[action] subscribed joint_trajectory {side} <- {topic}")
-
-    #     grip_cmd_cfg = action_src.get("gripper_cmd_abs", {})  
-    #     if grip_cmd_cfg.get("enabled", False):  
-    #         topic = grip_cmd_cfg.get("topic", "")  
-    #         msg_type = grip_cmd_cfg.get("msg_type", "")  
-    #         if (not is_empty_topic(topic)) and (msg_type == "interfaces/msg/Modbus"):  
-    #             sub = self.create_subscription(  
-    #                 KeyValue,  
-    #                 topic,  
-    #                 self.on_gripper_cmd,  
-    #                 50,  
-    #             )
-    #             self.subsriptions.append(sub)  
-    #             self.get_logger().info(f"[action] subscribed gripper_cmd <- {topic}")
     # subscribe action
     def setup_action_subscriptions(self) -> None:
         action_src = self.spec.action.get("action_source", {})
@@ -259,9 +266,28 @@ class Recorder(Node):
         
         gripper_cfg = action_src.get("gripper_cmd_abs", {})
         if gripper_cfg.get("enabled", False):
+            if self.gripper_uses_sdk_modbus(gripper_cfg):
+                self.get_logger().info("[action] gripper_cmd follows YSRobot SDK read_modbus state")
+                return
             topic = gripper_cfg.get("topic", "")
             msg_type = gripper_cfg.get("msg_type", "")
-            if (not is_empty_topic(topic)) and (msg_type == "interfaces/msg/Modbus"):
+            if (
+                self.gripper_uses_teleop_joint_state(gripper_cfg)
+                and (not is_empty_topic(topic))
+                and msg_type == "sensor_msgs/msg/JointState"
+            ):
+                sub = self.create_subscription(
+                    JointState,
+                    topic,
+                    self.on_gripper_cmd_teleop_joint_state,
+                    50,
+                )
+                self.subsriptions.append(sub)
+                self.get_logger().info(f"[action] subscribed gripper_cmd teleop JointState <- {topic}")
+            elif (not is_empty_topic(topic)) and (msg_type == "interfaces/msg/Modbus"):
+                if Modbus is None:
+                    self.get_logger().error("[action] cannot subscribe gripper_cmd: interfaces.msg.Modbus is not available")
+                    return
                 sub = self.create_subscription(
                     Modbus,
                     topic,
@@ -279,6 +305,11 @@ class Recorder(Node):
                 )
                 self.subsriptions.append(sub)
                 self.get_logger().info(f"[action] subscribed gripper_cmd(UInt8) <- {topic}")
+            else:
+                self.get_logger().warn(
+                    f"[action] skip gripper_cmd: unsupported source_type={gripper_cfg.get('source_type')} "
+                    f"topic={topic} msg_type={msg_type}"
+                )
 
         
     # 生成下一个episode的目录名
@@ -316,6 +347,172 @@ class Recorder(Node):
         if raw_value == value_map.get("closed"):
             return float(output_values.get("closed", 2.0))
         return float(output_values.get("default", 1.0))
+
+    def extract_gripper_val_from_modbus(self, msg, left_key: str, right_key: str):
+        left_val = None
+        right_val = None
+        names = list(msg.in_out)
+        values = list(msg.values)
+
+        for i, name in enumerate(names):
+            if i >= len(values):
+                break
+            if name == left_key:
+                left_val = str(values[i])
+            elif name == right_key:
+                right_val = str(values[i])
+
+        return left_val, right_val
+
+    @staticmethod
+    def gripper_uses_sdk_modbus(gripper_cfg: Dict[str, Any]) -> bool:
+        source_type = str(gripper_cfg.get("source_type", "")).strip().lower()
+        return source_type in {"ysrobot_modbus", "sdk_modbus", "read_modbus"}
+
+    @staticmethod
+    def gripper_uses_teleop_joint_state(gripper_cfg: Dict[str, Any]) -> bool:
+        source_type = str(gripper_cfg.get("source_type", "")).strip().lower()
+        return source_type in {"teleop_gripper_status", "io_teleop_gripper_status", "joint_state_gripper"}
+
+    def teleop_gripper_raw_values(self, msg: JointState, gripper_cfg: Dict[str, Any]):
+        positions = list(msg.position)
+        order = list(gripper_cfg.get("position_order", ["right", "left"]))
+        open_value = float(gripper_cfg.get("teleop_open_value", 0.0))
+        value_map = gripper_cfg.get("value_map", {})
+        open_raw = str(value_map.get("open", "1"))
+        closed_raw = str(value_map.get("closed", "2"))
+
+        by_side = {}
+        for i, side in enumerate(order):
+            if i >= len(positions):
+                break
+            side_key = str(side).strip().lower()
+            raw_value = open_raw if abs(float(positions[i]) - open_value) < 1e-6 else closed_raw
+            by_side[side_key] = raw_value
+
+        return by_side.get("left"), by_side.get("right")
+
+    def setup_gripper_modbus_reader(self) -> None:
+        gripper_cfg = self.spec.state.get("gripper_state", {})
+        if not gripper_cfg.get("enabled", False) or not self.gripper_uses_sdk_modbus(gripper_cfg):
+            return
+
+        try:
+            self.gripper_robot = self.connect_ysrobot(gripper_cfg)
+        except Exception as e:
+            self.get_logger().error(f"[gripper_modbus] YSRobot connection failed: {e}")
+            return
+
+        expected_hz = float(gripper_cfg.get("expected_hz", self.spec.state.get("timebase_hz", 30)))
+        period = 1.0 / max(expected_hz, 1.0)
+        self.gripper_modbus_timer = self.create_timer(period, self.poll_gripper_modbus)
+        self.get_logger().info(
+            "[gripper_modbus] polling read_modbus "
+            f"left={gripper_cfg.get('left_modbus_address')}, "
+            f"right={gripper_cfg.get('right_modbus_address')}, hz={expected_hz:g}"
+        )
+
+    def connect_ysrobot(self, gripper_cfg: Dict[str, Any]):
+        sdk_path = str(Path(gripper_cfg.get("ysrobot_sdk_path", "/home/pc/VLA/python_sdk")).expanduser())
+        if sdk_path not in sys.path:
+            sys.path.insert(0, sdk_path)
+        try:
+            from ysrobot import RobotClient
+        except ImportError as exc:
+            raise RuntimeError(f"YSRobot SDK is not available from {sdk_path}") from exc
+
+        robot = RobotClient(
+            str(gripper_cfg.get("ysrobot_host", "192.168.2.123")),
+            port=int(gripper_cfg.get("ysrobot_port", 5010)),
+            timeout_ms=int(gripper_cfg.get("ysrobot_timeout_ms", 5000)),
+        )
+        result = robot.login(
+            str(gripper_cfg.get("ysrobot_login_level", "L4")),
+            str(gripper_cfg.get("ysrobot_login_pin", "admin")),
+        )
+        if not result:
+            raise RuntimeError(f"YSRobot login failed: {result.message}")
+        result = robot.connect()
+        if not result:
+            raise RuntimeError(f"YSRobot connect failed: {result.message}")
+        return robot
+
+    def read_gripper_modbus_values(self, gripper_cfg: Dict[str, Any]) -> Dict[int, int]:
+        left_addr = int(gripper_cfg.get("left_modbus_address", 9661))
+        right_addr = int(gripper_cfg.get("right_modbus_address", 9662))
+        start = min(left_addr, right_addr)
+        count = max(left_addr, right_addr) - start + 1
+        registers = self.gripper_robot.device.read_modbus(start, count)
+        return {int(reg.address): int(reg.value) for reg in registers}
+
+    def poll_gripper_modbus(self) -> None:
+        if not self.ep_active or self.gripper_robot is None:
+            return
+
+        gripper_cfg = self.spec.state.get("gripper_state", {})
+        # CMD streams are no longer recorded. Keep the config access here as a
+        # reminder of the old gripper_cmd mirroring path.
+        # action_gripper_cfg = self.spec.action.get("action_source", {}).get("gripper_cmd_abs", {})
+        try:
+            t_read_start = time.time()
+            values_by_address = self.read_gripper_modbus_values(gripper_cfg)
+            t_read_end = time.time()
+        except Exception as e:
+            if not self.gripper_modbus_warned:
+                self.get_logger().warn(f"[gripper_modbus] read_modbus failed: {e}")
+                self.gripper_modbus_warned = True
+            return
+
+        left_addr = int(gripper_cfg.get("left_modbus_address", 9661))
+        right_addr = int(gripper_cfg.get("right_modbus_address", 9662))
+        left_val = values_by_address.get(left_addr)
+        right_val = values_by_address.get(right_addr)
+        if left_val is None and right_val is None:
+            return
+
+        now = 0.5 * (t_read_start + t_read_end)
+        read_latency_ms = (t_read_end - t_read_start) * 1000.0
+        if left_val is not None:
+            self.latest_gripper_state_left_raw = str(left_val)
+            self.latest_gripper_cmd_left_raw = str(left_val)
+        if right_val is not None:
+            self.latest_gripper_state_right_raw = str(right_val)
+            self.latest_gripper_cmd_right_raw = str(right_val)
+
+        value_map = gripper_cfg.get("value_map", {})
+        output_values = gripper_cfg.get("output_values", {})
+        state_row = {
+            "t_wall": now,
+            "source": "ysrobot_read_modbus",
+            "left_modbus_address": left_addr,
+            "right_modbus_address": right_addr,
+            "read_latency_ms": read_latency_ms,
+            "gripper_left_raw": self.latest_gripper_state_left_raw,
+            "gripper_right_raw": self.latest_gripper_state_right_raw,
+            "gripper_left": self.map_gripper_value(self.latest_gripper_state_left_raw, value_map, output_values),
+            "gripper_right": self.map_gripper_value(self.latest_gripper_state_right_raw, value_map, output_values),
+        }
+        self.buf_gripper_state.append(state_row)
+
+        # if action_gripper_cfg.get("enabled", False) and self.gripper_uses_sdk_modbus(action_gripper_cfg):
+        #     action_value_map = action_gripper_cfg.get("value_map", value_map)
+        #     action_output_values = action_gripper_cfg.get("output_values", output_values)
+        #     self.buf_gripper_cmd.append({
+        #         "t_wall": now,
+        #         "source": "ysrobot_read_modbus",
+        #         "left_modbus_address": left_addr,
+        #         "right_modbus_address": right_addr,
+        #         "read_latency_ms": read_latency_ms,
+        #         "gripper_left_raw": self.latest_gripper_cmd_left_raw,
+        #         "gripper_right_raw": self.latest_gripper_cmd_right_raw,
+        #         "gripper_left": self.map_gripper_value(
+        #             self.latest_gripper_cmd_left_raw, action_value_map, action_output_values
+        #         ),
+        #         "gripper_right": self.map_gripper_value(
+        #             self.latest_gripper_cmd_right_raw, action_value_map, action_output_values
+        #         ),
+        #         "semantics": "executed_gripper_modbus_state",
+        #     })
     
     # episode_event 回调
     def on_episode_event(self, msg: String) -> None:
@@ -411,8 +608,9 @@ class Recorder(Node):
         append_jsonl(os.path.join(self.ep_dir, "streams", "joint_states.jsonl"), self.buf_joint)  # 写 joint_states 缓存
         append_jsonl(os.path.join(self.ep_dir, "streams", "tcp_pose.jsonl"), self.buf_tcp_pose)  # 写 tcp pose 缓存
         append_jsonl(os.path.join(self.ep_dir, "streams", "gripper_state.jsonl"), self.buf_gripper_state)  # 写 gripper state 缓存
-        append_jsonl(os.path.join(self.ep_dir, "streams", "action_cmd.jsonl"), self.buf_action_cmd)  # 写 action 命令缓存
-        append_jsonl(os.path.join(self.ep_dir, "streams", "gripper_cmd.jsonl"), self.buf_gripper_cmd)  # 写 gripper cmd 缓存
+        # CMD streams are no longer written during state-only collection.
+        # append_jsonl(os.path.join(self.ep_dir, "streams", "action_cmd.jsonl"), self.buf_action_cmd)  # 写 action 命令缓存
+        # append_jsonl(os.path.join(self.ep_dir, "streams", "gripper_cmd.jsonl"), self.buf_gripper_cmd)  # 写 gripper cmd 缓存
 
         for camera_name, rows in self.image_index_buffers.items():
             append_jsonl(os.path.join(self.ep_dir, "streams", f"{camera_name}_images_index.jsonl"), rows)  # 写该相机的图像索引文件
@@ -452,23 +650,6 @@ class Recorder(Node):
         else:
             self.get_logger().warn(f"Episode DISCARD: dir not found, skip remove: {discard_dir}")
 
-    # 从gripper里提取夹爪信息
-    def extract_gripper_val_from_modbus(self, msg, left_key: str, right_key: str):
-        left_val = None
-        right_val = None
-        names = list(msg.in_out)
-        values = list(msg.values)
-
-        for i, name in enumerate(names):
-            if i >= len(values):
-                break
-            if name == left_key:
-                left_val = str(values[i])
-            elif name == right_key:
-                right_val = str(values[i])
-        
-        return left_val, right_val
-    
     # 处理图像信息
     @staticmethod
     def image_msg_to_bgr(msg: Image) -> np.ndarray:
@@ -553,14 +734,14 @@ class Recorder(Node):
             "quat": [msg.pose.orientation.x, msg.pose.orientation.y, msg.pose.orientation.z, msg.pose.orientation.w],  
         }
         self.buf_tcp_pose.append(row)
-    
-    def on_gripper_state(self, msg: Modbus) -> None: 
+
+    def on_gripper_state(self, msg) -> None:
         if not self.ep_active:
             return
         gripper_cfg = self.spec.state.get("gripper_state", {})
         left_key = gripper_cfg.get("mapping", {}).get("left_key", "an_out_d9710")
         right_key = gripper_cfg.get("mapping", {}).get("right_key", "an_out_d9711")
-        value_map = gripper_cfg.get("value_map", {}) 
+        value_map = gripper_cfg.get("value_map", {})
         output_values = gripper_cfg.get("output_values", {})
 
         left_val, right_val = self.extract_gripper_val_from_modbus(msg, left_key, right_key)
@@ -572,18 +753,16 @@ class Recorder(Node):
             self.latest_gripper_state_left_raw = left_val
         if right_val is not None:
             self.latest_gripper_state_right_raw = right_val
-        
-        row = {  
-            "t_wall": time.time(),  # 这里先用 wall time 记时；如果以后这个 topic 有 header 再换成 ROS 时间
-            # "t_ros": self.ros_time_to_float(msg.header.stamp),  #均显示为0.0
-            # "source_key": msg.in_out,  
-            # "source_value": str(msg.values),  
+
+        row = {
+            "t_wall": time.time(),
+            "source": "ros2_modbus_topic",
             "gripper_left_raw": self.latest_gripper_state_left_raw,
-            "gripper_right_raw": self.latest_gripper_state_right_raw, 
+            "gripper_right_raw": self.latest_gripper_state_right_raw,
             "gripper_left": self.map_gripper_value(self.latest_gripper_state_left_raw, value_map, output_values),
             "gripper_right": self.map_gripper_value(self.latest_gripper_state_right_raw, value_map, output_values),
         }
-        self.buf_gripper_state.append(row) 
+        self.buf_gripper_state.append(row)
 
     def on_gripper_state_uint8(self, msg: UInt8) -> None:
         if not self.ep_active:
@@ -604,6 +783,7 @@ class Recorder(Node):
 
         row = {
             "t_wall": time.time(),
+            "source": "ros2_uint8_topic",
             "gripper_left_raw": self.latest_gripper_state_left_raw,
             "gripper_right_raw": self.latest_gripper_state_right_raw,
             "gripper_left": gripper_left,
@@ -611,7 +791,39 @@ class Recorder(Node):
         }
         self.buf_gripper_state.append(row)
 
+    def on_gripper_state_teleop_joint_state(self, msg: JointState) -> None:
+        if not self.ep_active:
+            return
+        gripper_cfg = self.spec.state.get("gripper_state", {})
+        value_map = gripper_cfg.get("value_map", {})
+        output_values = gripper_cfg.get("output_values", {})
 
+        left_val, right_val = self.teleop_gripper_raw_values(msg, gripper_cfg)
+        if left_val is None and right_val is None:
+            self.get_logger().warning("Invalid teleop gripper state: expected JointState.position with left/right values")
+            return
+
+        if left_val is not None:
+            self.latest_gripper_state_left_raw = left_val
+        if right_val is not None:
+            self.latest_gripper_state_right_raw = right_val
+
+        row = {
+            "t_wall": time.time(),
+            "source": "io_teleop_target_gripper_status",
+            "topic": gripper_cfg.get("topic", "/io_teleop/target_gripper_status"),
+            "position_order": list(gripper_cfg.get("position_order", ["right", "left"])),
+            "position": list(msg.position),
+            "gripper_left_raw": self.latest_gripper_state_left_raw,
+            "gripper_right_raw": self.latest_gripper_state_right_raw,
+            "gripper_left": self.map_gripper_value(self.latest_gripper_state_left_raw, value_map, output_values),
+            "gripper_right": self.map_gripper_value(self.latest_gripper_state_right_raw, value_map, output_values),
+        }
+        t_ros = self.ros_time_to_float(msg.header.stamp)
+        if t_ros > 0.0:
+            row["t_ros"] = t_ros
+        self.buf_gripper_state.append(row)
+    
     def on_action_cmd(self, msg: JointState) -> None:
         if not self.ep_active:
             return
@@ -638,12 +850,13 @@ class Recorder(Node):
             "effort": list(msg.effort),
         }
         
-        self.buf_action_cmd.append(row)
+        # CMD streams are disabled for state-only collection.
+        # self.buf_action_cmd.append(row)
 
-    def on_gripper_cmd(self, msg: Modbus) -> None:
+    def on_gripper_cmd(self, msg) -> None:
         if not self.ep_active:
             return
-        gripper_cfg = self.spec.action.get("action_source", {}).get("gripper_cmd_abs", {}) 
+        gripper_cfg = self.spec.action.get("action_source", {}).get("gripper_cmd_abs", {})
         left_key = gripper_cfg.get("mapping", {}).get("left_key", "an_out_d9710")
         right_key = gripper_cfg.get("mapping", {}).get("right_key", "an_out_d9711")
         value_map = gripper_cfg.get("value_map", {})
@@ -658,19 +871,18 @@ class Recorder(Node):
             self.latest_gripper_cmd_left_raw = left_val
         if right_val is not None:
             self.latest_gripper_cmd_right_raw = right_val
-        
-        row = {  
-            "t_wall": time.time(),  
-            # "t_ros": self.ros_time_to_float(msg.header.stamp),
-            # "source_key": msg.in_out,  
-            # "source_value": str(msg.values),  
-            "gripper_left_raw": self.latest_gripper_cmd_left_raw, 
-            "gripper_right_raw": self.latest_gripper_cmd_right_raw, 
+
+        row = {
+            "t_wall": time.time(),
+            "source": "ros2_modbus_topic",
+            "gripper_left_raw": self.latest_gripper_cmd_left_raw,
+            "gripper_right_raw": self.latest_gripper_cmd_right_raw,
             "gripper_left": self.map_gripper_value(self.latest_gripper_cmd_left_raw, value_map, output_values),
             "gripper_right": self.map_gripper_value(self.latest_gripper_cmd_right_raw, value_map, output_values),
-            "semantics": "executed_gripper_output_state",  
+            "semantics": "executed_gripper_output_state",
         }
-        self.buf_gripper_cmd.append(row) 
+        # CMD streams are disabled for state-only collection.
+        # self.buf_gripper_cmd.append(row)
 
     def on_gripper_cmd_uint8(self, msg: UInt8) -> None:
         if not self.ep_active:
@@ -691,13 +903,50 @@ class Recorder(Node):
 
         row = {
             "t_wall": time.time(),
+            "source": "ros2_uint8_topic",
             "gripper_left_raw": self.latest_gripper_cmd_left_raw,
             "gripper_right_raw": self.latest_gripper_cmd_right_raw,
             "gripper_left": gripper_left,
             "gripper_right": gripper_right,
             "semantics": "executed_gripper_output_state",
         }
-        self.buf_gripper_cmd.append(row)
+        # CMD streams are disabled for state-only collection.
+        # self.buf_gripper_cmd.append(row)
+
+    def on_gripper_cmd_teleop_joint_state(self, msg: JointState) -> None:
+        if not self.ep_active:
+            return
+        gripper_cfg = self.spec.action.get("action_source", {}).get("gripper_cmd_abs", {})
+        value_map = gripper_cfg.get("value_map", {})
+        output_values = gripper_cfg.get("output_values", {})
+
+        left_val, right_val = self.teleop_gripper_raw_values(msg, gripper_cfg)
+        if left_val is None and right_val is None:
+            self.get_logger().warning("Invalid teleop gripper cmd: expected JointState.position with left/right values")
+            return
+
+        if left_val is not None:
+            self.latest_gripper_cmd_left_raw = left_val
+        if right_val is not None:
+            self.latest_gripper_cmd_right_raw = right_val
+
+        row = {
+            "t_wall": time.time(),
+            "source": "io_teleop_target_gripper_status",
+            "topic": gripper_cfg.get("topic", "/io_teleop/target_gripper_status"),
+            "position_order": list(gripper_cfg.get("position_order", ["right", "left"])),
+            "position": list(msg.position),
+            "gripper_left_raw": self.latest_gripper_cmd_left_raw,
+            "gripper_right_raw": self.latest_gripper_cmd_right_raw,
+            "gripper_left": self.map_gripper_value(self.latest_gripper_cmd_left_raw, value_map, output_values),
+            "gripper_right": self.map_gripper_value(self.latest_gripper_cmd_right_raw, value_map, output_values),
+            "semantics": "teleop_gripper_command_as_state",
+        }
+        t_ros = self.ros_time_to_float(msg.header.stamp)
+        if t_ros > 0.0:
+            row["t_ros"] = t_ros
+        # CMD streams are disabled for state-only collection.
+        # self.buf_gripper_cmd.append(row)
 
 def main() -> None:
     rclpy.init()

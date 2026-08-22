@@ -5,13 +5,42 @@ import glob
 # import json
 import shutil
 import argparse
+import sys
+from pathlib import Path
 import numpy as np
 
 from bisect import bisect_left, bisect_right
 from typing import Any, Dict, List, Optional, Tuple
 
-from robdata_recorder.robdata_recorder.utils.config import SpecBundle
-from robdata_recorder.robdata_recorder.utils.io import load_json, load_jsonl, write_json
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+try:
+    # Installed ROS 2 Python package.
+    from robdata_recorder.utils.config import SpecBundle
+    from robdata_recorder.utils.io import load_json, load_jsonl, write_json
+except ModuleNotFoundError:
+    # Source-tree invocation from the repository root.
+    from robdata_recorder.robdata_recorder.utils.config import SpecBundle
+    from robdata_recorder.robdata_recorder.utils.io import load_json, load_jsonl, write_json
+
+
+def resolve_cfg_dir() -> str:
+    env_cfg = os.getenv("RECORDER_CFG_DIR")
+    candidates: List[str] = []
+    if env_cfg and env_cfg.strip():
+        candidates.append(os.path.abspath(os.path.expanduser(env_cfg.strip())))
+    candidates.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "configs")))
+    try:
+        from ament_index_python.packages import get_package_share_directory
+
+        candidates.append(os.path.join(get_package_share_directory("robdata_recorder"), "configs"))
+    except Exception:
+        pass
+    candidates.append(os.path.abspath(os.path.join(os.getcwd(), "robdata_recorder", "configs")))
+    for cfg_dir in candidates:
+        if os.path.isfile(os.path.join(cfg_dir, "camera_spec.yaml")):
+            return cfg_dir
+    raise FileNotFoundError("Cannot locate config directory. Tried: " + ", ".join(candidates))
 
 
 def quat_conjugate_xyzw(q: List[float]) -> List[float]:
@@ -323,13 +352,13 @@ def export_one_episode(ep_dir: str, out_root: str, spec: SpecBundle) -> None:
             "joint_states": None,
             "tcp_left": None,
             "tcp_right": None,
-            "gripper_state_hold_last": None,
+            "gripper_state_nearest": None,
         },
         "max_abs_dt_ms": { # 对齐之后的最大偏差
             "joint_states": None,
             "tcp_left": None,
             "tcp_right": None,
-            "gripper_state_hold_last": None,
+            "gripper_state_nearest": None,
         }
     }
 
@@ -359,14 +388,14 @@ def export_one_episode(ep_dir: str, out_root: str, spec: SpecBundle) -> None:
                 "mean_abs_dt_ms": float(np.mean(dt_ms)) if dt_ms else 0.0,
                 "max_abs_dt_ms": float(np.max(dt_ms)) if dt_ms else 0.0,
             }
-    
+
     # using the timestamp of each image as a reference time, find other modal data correspondig to it
     for i, t in enumerate(anchor_times):
         # time alignment
         joint_row, d_joint = align_nearest(joint_rows, joint_times, t)
         left_pose_row, d_tcp_l = align_nearest(tcp_left_rows, tcp_left_times, t)
         right_pose_row, d_tcp_r = align_nearest(tcp_right_rows, tcp_right_times, t)
-        gripper_state_row, d_grip_s = align_hold_last(gripper_state_rows, gripper_state_times, t)
+        gripper_state_row, d_grip_s = align_nearest(gripper_state_rows, gripper_state_times, t)
 
         if d_joint is not None:
             dt_joint.append(d_joint * 1000.0)
@@ -427,7 +456,9 @@ def export_one_episode(ep_dir: str, out_root: str, spec: SpecBundle) -> None:
 
         state[i] = np.asarray(state_vec, dtype=np.float32)
 
-    # action 直接使用下一帧 state；最后一帧复制最后一帧
+    # CMD streams are not used in canonical export. action_abs is kept as the
+    # LeRobot training target and is derived only from the next state.
+    # 最后一帧复制最后一帧。
     if T == 1:
         action_abs[0, :] = state[0, :]
     elif T > 1:
@@ -439,7 +470,7 @@ def export_one_episode(ep_dir: str, out_root: str, spec: SpecBundle) -> None:
         ("joint_states", dt_joint),
         ("tcp_left", dt_tcp_left),
         ("tcp_right", dt_tcp_right),
-        ("gripper_state_hold_last", dt_gripper_state),
+        ("gripper_state_nearest", dt_gripper_state),
     ]:
         if arr:
             stats["mean_abs_dt_ms"][key] = float(np.mean(arr))
@@ -485,8 +516,7 @@ def main() -> None:
     parser.add_argument("--recursive", action="store_true", help="Recursively find ep_* under raw_root")
     args = parser.parse_args()
 
-    cfg_dir = os.getenv("RECORDER_CFG_DIR", os.path.join(os.path.dirname(__file__), "..", "configs"))
-    spec = SpecBundle.from_dir(os.path.abspath(cfg_dir))
+    spec = SpecBundle.from_dir(resolve_cfg_dir())
 
     raw_root = args.raw_root or spec.storage.get("raw_storage", {}).get("root_dir", "data_raw")
     out_root = args.out_root or spec.storage.get("canonical_export", {}).get("root_dir", "data_canonical")
