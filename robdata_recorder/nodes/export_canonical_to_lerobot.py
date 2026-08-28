@@ -45,6 +45,40 @@ LEROBOT_16_FEATURE_NAMES = [
     *(f"right_joint_{index}_position" for index in range(1, 8)),
     "right_gripper",
 ]
+LEROBOT_TCP_INDICES = (
+    30,
+    31,
+    32,
+    33,
+    34,
+    35,
+    36,
+    37,
+    38,
+    39,
+    40,
+    41,
+    42,
+    43,
+)
+LEROBOT_30_INDICES = LEROBOT_16_INDICES + LEROBOT_TCP_INDICES
+LEROBOT_TCP_FEATURE_NAMES = [
+    "left_tcp_x",
+    "left_tcp_y",
+    "left_tcp_z",
+    "left_tcp_qx",
+    "left_tcp_qy",
+    "left_tcp_qz",
+    "left_tcp_qw",
+    "right_tcp_x",
+    "right_tcp_y",
+    "right_tcp_z",
+    "right_tcp_qx",
+    "right_tcp_qy",
+    "right_tcp_qz",
+    "right_tcp_qw",
+]
+LEROBOT_30_FEATURE_NAMES = LEROBOT_16_FEATURE_NAMES + LEROBOT_TCP_FEATURE_NAMES
 
 
 def scan_episode_dirs(canonical_root: str, recursive: bool = False) -> List[str]:
@@ -94,7 +128,7 @@ def collect_image_paths(ep_dir: str, camera_name: str) -> List[str]:
     return sorted(paths)
 
 
-def load_episode_arrays(ep_dir: str) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+def load_episode_arrays(ep_dir: str, include_tcp: bool = False) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
     timestamps = np.asarray(np.load(os.path.join(ep_dir, "timestamps.npy"))).reshape(-1)
     state = np.asarray(np.load(os.path.join(ep_dir, "state.npy")), dtype=np.float32)
     action = np.asarray(np.load(os.path.join(ep_dir, "action_abs.npy")), dtype=np.float32)
@@ -107,21 +141,23 @@ def load_episode_arrays(ep_dir: str) -> Tuple[np.ndarray, np.ndarray, np.ndarray
         )
     if not np.isfinite(state).all() or not np.isfinite(action).all():
         raise ValueError(f"{ep_dir}: state/action contains NaN or Inf")
-    state = project_to_lerobot_16(state, ep_dir, "state")
-    action = project_to_lerobot_16(action, ep_dir, "action")
+    state = project_to_lerobot(state, ep_dir, "state", include_tcp=include_tcp)
+    action = project_to_lerobot(action, ep_dir, "action", include_tcp=include_tcp)
     return timestamps, state, action
 
 
-def project_to_lerobot_16(array: np.ndarray, ep_dir: str, name: str) -> np.ndarray:
-    if array.shape[1] == len(LEROBOT_16_INDICES):
+def project_to_lerobot(array: np.ndarray, ep_dir: str, name: str, include_tcp: bool = False) -> np.ndarray:
+    indices = LEROBOT_30_INDICES if include_tcp else LEROBOT_16_INDICES
+    target_dim = len(indices)
+    if array.shape[1] == target_dim:
         return array
-    required_dim = max(LEROBOT_16_INDICES) + 1
+    required_dim = max(indices) + 1
     if array.shape[1] < required_dim:
         raise ValueError(
-            f"{ep_dir}: cannot export {name} as 16D arm+gripper vector; "
-            f"expected at least {required_dim} dims or already 16 dims, got {array.shape[1]}"
+            f"{ep_dir}: cannot export {name} as {target_dim}D vector; "
+            f"expected at least {required_dim} dims or already {target_dim} dims, got {array.shape[1]}"
         )
-    return array[:, LEROBOT_16_INDICES].astype(np.float32, copy=False)
+    return array[:, indices].astype(np.float32, copy=False)
 
 
 def validate_episode_images(ep_dir: str, camera_names: List[str], frame_count: int) -> Dict[str, List[str]]:
@@ -215,6 +251,8 @@ def image_stats(image_paths: List[str], max_samples: int = 100) -> Dict[str, Any
 def feature_names(dimension: int) -> List[str]:
     if dimension == len(LEROBOT_16_FEATURE_NAMES):
         return list(LEROBOT_16_FEATURE_NAMES)
+    if dimension == len(LEROBOT_30_FEATURE_NAMES):
+        return list(LEROBOT_30_FEATURE_NAMES)
     if dimension != 44:
         return [f"value_{index}" for index in range(dimension)]
     names: List[str] = []
@@ -324,6 +362,7 @@ def export(
     fps: int,
     chunks_size: int,
     camera_names: List[str],
+    include_tcp: bool = False,
 ) -> None:
     if fps <= 0 or chunks_size <= 0:
         raise ValueError("fps and chunks_size must be positive")
@@ -349,7 +388,7 @@ def export(
     global_index = 0
 
     for episode_index, ep_dir in enumerate(ep_dirs):
-        _, state, action = load_episode_arrays(ep_dir)
+        _, state, action = load_episode_arrays(ep_dir, include_tcp=include_tcp)
         if state_dim < 0:
             state_dim, action_dim = state.shape[1], action.shape[1]
         if state.shape[1] != state_dim or action.shape[1] != action_dim:
@@ -411,6 +450,11 @@ def main() -> None:
     parser.add_argument("--fps", type=int, default=30)
     parser.add_argument("--chunks_size", type=int, default=DEFAULT_CHUNKS_SIZE)
     parser.add_argument("--cameras", nargs="+", default=["top"], help="camera names to export (default: top)")
+    parser.add_argument(
+        "--include-tcp",
+        action="store_true",
+        help="append left/right TCP pose after the 16D arm+gripper vector",
+    )
     args = parser.parse_args()
     export(
         os.path.abspath(args.canonical_root),
@@ -419,6 +463,7 @@ def main() -> None:
         args.fps,
         args.chunks_size,
         args.cameras,
+        args.include_tcp,
     )
 
 

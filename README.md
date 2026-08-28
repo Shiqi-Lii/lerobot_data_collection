@@ -25,7 +25,7 @@ recorder_node ──► data_raw/ep_xxxxxx
 
 主要节点：
 
-- `recorder_node`：订阅机器人和相机话题，并通过 YSRobot SDK 读取夹爪 Modbus 寄存器，按 episode 保存 Raw 数据。
+- `recorder_node`：订阅机器人、相机和记录用夹爪话题，按 episode 保存 Raw 数据。
 - `episode_marker`：选择任务并通过键盘控制开始、成功结束、失败结束和丢弃。
 - `trajectory_arbiter`：可选的回位/遥操作轨迹仲裁节点；当前配置已停用。
 - `export_raw_to_canonical`：按30 Hz时间轴对齐各路异步数据。
@@ -34,7 +34,9 @@ recorder_node ──► data_raw/ep_xxxxxx
 
 ## 当前数据定义
 
-Canonical 中 `state.npy` 和 `action_abs.npy` 均为44维。导出到 LeRobot v2.1 时只保留双臂关节位置和夹爪，最终 `observation.state` 和 `action` 均为16维。`action` 来自下一帧 state，不包含 `action_delta`。
+Canonical 中 `state.npy` 和 `action_abs.npy` 均为44维。默认导出到 LeRobot v2.1 时只保留双臂关节位置和夹爪，最终 `observation.state` 和 `action` 均为16维。`action` 来自下一帧 state，不包含 `action_delta`。
+
+如果导出时加入 `--include-tcp`，LeRobot 的 `observation.state` 和 `action` 会变为30维，在默认16维后追加左右TCP位姿。
 
 LeRobot 最终维度：
 
@@ -44,6 +46,17 @@ LeRobot 最终维度：
 | 7 | 左夹爪PLC原始值 |
 | 8–14 | 右臂7个关节位置 |
 | 15 | 右夹爪PLC原始值 |
+
+加入 `--include-tcp` 后的 LeRobot 30维：
+
+| 维度 | 内容 |
+| --- | --- |
+| 0–6 | 左臂7个关节位置 |
+| 7 | 左夹爪PLC原始值 |
+| 8–14 | 右臂7个关节位置 |
+| 15 | 右夹爪PLC原始值 |
+| 16–22 | 左臂TCP位置与四元数 `x,y,z,qx,qy,qz,qw` |
+| 23–29 | 右臂TCP位置与四元数 `x,y,z,qx,qy,qz,qw` |
 
 Canonical 44维中间表示：
 
@@ -66,10 +79,21 @@ Canonical 44维中间表示：
 | 机器人关节状态 | `/joint_states` |
 | 左臂TCP | `/planner/left_tcp_pose` |
 | 右臂TCP | `/planner/right_tcp_pose` |
-| 夹爪状态/命令记录 | YSRobot SDK `read_modbus`，寄存器 `9661/9662` |
+| 夹爪状态记录 | `/io_teleop/gripper_state_for_record` |
 | 顶部相机 | `/top/image_raw` |
 | episode事件 | `/episode_event` |
 | 任务事件 | `/task_event` |
+
+当前夹爪记录链路：
+
+```text
+/io_teleop/target_gripper_status
+    -> nzlz_arm_robot_controller_node
+    -> /io_teleop/gripper_state_for_record
+    -> recorder_node 写入 gripper_state.jsonl
+```
+
+`/io_teleop/gripper_state_for_record` 的 `JointState.position` 顺序为 `right,left`，数值为Modbus语义：`1=打开`，`2=关闭`。配置中仍保留 YSRobot SDK `read_modbus` 和旧 ROS2 Modbus topic 示例，但当前默认不使用。
 
 夹爪PLC寄存器：
 
@@ -89,7 +113,7 @@ Canonical 44维中间表示：
 本机遥操作入口为：
 
 ```text
-/home/f/IO/NZLZ/io_teleop_v3_YS_DualArm_ros2/run.sh
+/home/pc/VLA/io_teleop_v3_YS_DualArm_ros2/run.sh
 ```
 
 ## 安装
@@ -97,9 +121,9 @@ Canonical 44维中间表示：
 进入工作空间并安装ROS依赖：
 
 ```bash
-cd /home/f/VLA/lerobot_data_collection
+cd /home/pc/VLA/lerobot_data_collection
 source /opt/ros/humble/setup.bash
-source /home/f/ysrobot_ws2/common/install/setup.bash
+source /home/pc/ysrobot_ws2/common/install/setup.bash
 rosdep install --from-paths robdata_recorder --ignore-src -r -y
 ```
 
@@ -112,7 +136,7 @@ python3 -m pip install --user pandas pyarrow pyyaml numpy opencv-python
 编译并加载环境：
 
 ```bash
-colcon build --packages-select robdata_recorder
+PYTHONNOUSERSITE=1 colcon build --packages-select robdata_recorder
 source install/setup.bash
 ```
 
@@ -123,8 +147,8 @@ source install/setup.bash
 先手动启动NZLZ遥操作，再启动采集和episode控制节点：
 
 ```bash
-cd /home/f/VLA/lerobot_data_collection
-bash /home/f/IO/NZLZ/io_teleop_v3_YS_DualArm_ros2/run.sh
+cd /home/pc/VLA/lerobot_data_collection
+bash /home/pc/VLA/io_teleop_v3_YS_DualArm_ros2/run.sh
 
 ros2 run robdata_recorder recorder_node
 ros2 run robdata_recorder episode_marker
@@ -162,6 +186,19 @@ python3 -m robdata_recorder.nodes.export_canonical_to_lerobot \
   --fps 30 \
   --chunks_size 1000 \
   --cameras top
+```
+
+Canonical转LeRobot v2.1，并追加TCP位姿为30维：
+
+```bash
+python3 -m robdata_recorder.nodes.export_canonical_to_lerobot \
+  --canonical_root data_canonical \
+  --out_root data_lerobot_tcp \
+  --recursive \
+  --fps 30 \
+  --chunks_size 1000 \
+  --cameras top \
+  --include-tcp
 ```
 
 导出器会检查：文件结构、Parquet字段、episode长度、全局索引连续性、相对时间戳以及视频文件是否存在。视频编码为H.264、像素格式为 `yuv420p`。
